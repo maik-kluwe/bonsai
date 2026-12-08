@@ -21,10 +21,16 @@
     if (m.type !== 'init') return;
     T = m.t;
     rows = m.commits.slice().reverse().map(c => ({ ...c, action: 'pick' }));
+    // VS Code reloads the page when its tab is hidden or moves: the choices come back if they are for the same commits
+    const kept = vscode.getState();
+    const byHash = new Map(rows.map(r => [r.hash, r]));
+    const same = kept && Array.isArray(kept.rows) && kept.rows.length === rows.length
+      && new Set(kept.rows.map(k => k.hash)).size === rows.length && kept.rows.every(k => byHash.has(k.hash) && P.ACTIONS.includes(k.action));
+    if (same) rows = kept.rows.map(k => ({ ...byHash.get(k.hash), action: k.action, ...(typeof k.edited === 'string' && { edited: k.edited }) }));
     $('title').textContent = T.irTitle.replace('{0}', m.branch);
     $('help').textContent = T.irHelp;
     $('autostash-label').textContent = T.optAutostash;
-    $('autostash').checked = m.dirty;
+    $('autostash').checked = same ? !!kept.autostash : m.dirty;
     $('start').textContent = T.irStart;
     $('cancel').textContent = T.irCancel;
     render();
@@ -57,11 +63,25 @@
     const problem = P.problem(oldestFirst());
     $('error').textContent = problem ? T[ERROR[problem]] : '';
     $('start').disabled = !!problem;
+    keep();
+  }
+
+  /** What the user chose so far, for a reload of the page. */
+  const keep = () => vscode.setState({
+    rows: rows.map(r => ({ hash: r.hash, action: r.action, ...(typeof r.edited === 'string' && { edited: r.edited }) })),
+    autostash: $('autostash').checked,
+  });
+
+  /** Changes the plan; a message the user wrote follows the squashes that melt into it (rebaseplan.js, carryEdits). */
+  function change(fn) {
+    const before = oldestFirst().map(r => ({ ...r }));
+    fn();
+    rows = P.carryEdits(before, oldestFirst()).reverse();
   }
 
   function move(from, to) {
     if (to < 0 || to >= rows.length || from === to) return;
-    rows.splice(to, 0, ...rows.splice(from, 1));
+    change(() => rows.splice(to, 0, ...rows.splice(from, 1)));
     render();
   }
 
@@ -70,7 +90,7 @@
     const el = e.target;
     if (el.tagName !== 'SELECT') return;
     const d = Number(el.dataset.d);
-    rows[d].action = el.value;
+    change(() => { rows[d].action = el.value; });
     render(d);
   });
   rowsEl.addEventListener('input', e => {
@@ -79,6 +99,7 @@
     rows[Number(el.dataset.d)].edited = el.value;
     validate();
   });
+  $('autostash').addEventListener('change', keep);
   rowsEl.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b) return;

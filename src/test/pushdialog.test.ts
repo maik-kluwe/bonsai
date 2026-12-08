@@ -86,11 +86,14 @@ describe('push dialog', () => {
     assert.equal(sent[0].track, false);
   });
 
-  test('no branch (detached HEAD) or no remote: nothing to push', () => {
+  test('detached HEAD: the first branch is chosen, as in Fork; no branch or no remote: nothing to push', () => {
     const detached = setup(null as unknown as undefined);
-    assert.equal(detached.dialog.canPush, false);
-    assert.equal(detached.dialog.push(), false);
-    assert.match(detached.dialog.html(), /data-pact="push" disabled/);
+    assert.deepEqual(options(detached.dialog.html(), 'pbranch').find(o => o[1]), ['main', true]);
+    assert.equal(detached.dialog.canPush, true);
+    const noBranch = setup(null as unknown as undefined, { refs: [], remotes: ['origin'] });
+    assert.equal(noBranch.dialog.canPush, false);
+    assert.equal(noBranch.dialog.push(), false);
+    assert.match(noBranch.dialog.html(), /data-pact="push" disabled/);
     const none = setup('main', { refs: [{ kind: 'head', name: 'main' }], remotes: [] });
     assert.equal(none.dialog.push(), false);
     assert.deepEqual(none.sent, []);

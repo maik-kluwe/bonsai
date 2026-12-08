@@ -87,6 +87,7 @@ export function buildSnapshot(i: SnapshotInput): Snapshot {
 /**
  * Fingerprint of what the webview shows. Status events fire on every save; if the fingerprint
  * stayed the same, neither the graph needs computing nor anything sending. `logKey` combines log boundary, HEAD and refs.
+ * Remotes and their services count, too: a new remote has no branch yet, and a changed URL changes no ref.
  */
-export const snapshotSignature = (logKey: string, currentBranch: string | undefined, staged: ChangeItem[], unstaged: ChangeItem[], merge: MergeInfo | undefined): string =>
-  JSON.stringify([logKey, currentBranch, staged, unstaged, merge]);
+export const snapshotSignature = (logKey: string, currentBranch: string | undefined, staged: ChangeItem[], unstaged: ChangeItem[], merge: MergeInfo | undefined, remotes?: string[], providers?: Record<string, Provider>): string =>
+  JSON.stringify([logKey, currentBranch, staged, unstaged, merge, remotes, providers]);

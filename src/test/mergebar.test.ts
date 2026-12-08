@@ -4,7 +4,7 @@ import { mergeInfo } from '../snapshot';
 import { en, de } from '../i18n';
 
 type Kind = 'merge' | 'cherryPick' | 'revert' | 'rebase' | 'conflicts';
-interface M { kind: Kind; theirs: string; conflicts: number; rebase?: { branch: string; step: number; total: number } }
+interface M { kind: Kind; theirs: string; conflicts: number; rebase?: { branch: string; step: number; total: number; refused?: boolean } }
 const { mergeBanner }: {
   mergeBanner(m: M, branch?: string): { what: (string | number)[]; todo: (string | number)[]; buttons: { action: string; label: string }[] };
 } = require('../../media/mergebar.js');
@@ -36,6 +36,12 @@ describe('mergeBanner', () => {
     assert.deepEqual(actions(m('merge', 0)), ['abort']);
     assert.deepEqual(actions(m('rebase', 2)), ['resolve', 'skip', 'abort']);
     assert.deepEqual(actions(m('rebase', 0)), ['continue', 'skip', 'abort']);
+  });
+
+  test('a rebase that waits on a refused message offers Resolve (Amend) and Continue, but nothing to skip', () => {
+    const refused = m('rebase', 0, { rebase: { branch: 'b', step: 1, total: 3, refused: true } });
+    assert.deepEqual(actions(refused), ['resolve', 'continue', 'abort']);
+    assert.deepEqual(mergeBanner(refused).todo, ['rebaseRefused']);
   });
 
   test('conflicts without an operation can only be thrown away, and the button says so', () => {

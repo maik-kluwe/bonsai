@@ -50,7 +50,7 @@ describe('describeAction', () => {
     assert.equal(describeAction({ type: 'commit', message: 'x', amend: true })?.title, 'Amend', 'amend has its own title');
     assert.deepEqual(describeAction({ type: 'stashFiles', paths: ['a', 'b'], message: 'wip' }), { title: 'Stash 2 Files', subtitle: 'wip' }, 'stash: the message');
     assert.deepEqual(describeAction({ type: 'stashFiles', paths: ['a'], message: '' }), { title: 'Stash 1 File', subtitle: 'a' }, 'stash: the file');
-    assert.deepEqual(describeAction({ type: 'stashAction', action: 'drop', index: 0, name: 'On main: wip' }), { title: 'Delete stash', subtitle: 'wip' }, 'stash name without the Git prefix');
+    assert.deepEqual(describeAction({ type: 'stashAction', action: 'drop', index: 0, name: 'On main: wip', hash: 'abc' }), { title: 'Delete stash', subtitle: 'wip' }, 'stash name without the Git prefix');
   });
 
   test('messages that only read or navigate have no entry', () => {

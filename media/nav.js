@@ -68,6 +68,15 @@
         selected = prevHash !== undefined ? (indexByHash.get(prevHash) ?? -1) : -1;
       },
 
+      /** Another repository is shown: nothing of the old one stays, and no request for more commits is pending. */
+      forget() {
+        data = { commits: [], more: false, rows: [], refs: [], maxWidth: 0, staged: [], unstaged: [] };
+        indexByHash = new Map();
+        refsByHash = new Map();
+        selected = -1;
+        loadingMore = false;
+      },
+
       /** The host reported an error: a pending request for more commits is over. */
       failed() {
         loadingMore = false;
@@ -108,11 +117,15 @@
         refFilter = text.trim().toLowerCase();
       },
 
-      /** The next (or, backwards, previous) commit that passes the filter after the selected one, wrapping around; -1 when none does. */
+      /**
+       * The next (or, backwards, previous) commit that passes the filter after the selected one, wrapping around; -1 when
+       * none does. Without a selection the search starts at the top, backwards at the bottom.
+       */
       findMatch(/** @type {boolean} */ backwards) {
         const n = data.commits.length;
+        const from = selected < 0 && backwards ? n : selected;
         for (let k = 1; k <= n; k++) {
-          const i = (selected + (backwards ? -k : k) + n) % n;
+          const i = (from + (backwards ? -k : k) + n) % n;
           if (this.matches(data.commits[i])) return i;
         }
         return -1;

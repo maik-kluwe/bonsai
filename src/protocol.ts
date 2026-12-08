@@ -9,8 +9,16 @@ import type { Snapshot } from './snapshot';
  * is type-checked against it, and protocol.test.ts checks that main.js sends and handles exactly these types.
  */
 
+/**
+ * The repository a message is about, by its root path. The view stamps every message with the one it shows (from the
+ * first `repos` on; `selectRepo` keeps its own `root`), and the host drops one meant for a repository it no longer
+ * shows. The host stamps its answers with the repository they belong to (all but `repos`, `activity` and `look`), and
+ * the view drops those that are not about the one it shows.
+ */
+export interface RepoStamp { root?: string }
+
 /** Webview -> host. */
-export type ToHost =
+export type ToHost = RepoStamp & (
   | { type: 'ready' }
   | { type: 'selectRepo'; root: string }
   | { type: 'refresh' }
@@ -52,7 +60,8 @@ export type ToHost =
   /** Fetches a remote branch, then merges it into the current branch with the usual dialog. */
   | { type: 'pullInto'; ref: string }
   | { type: 'copy'; text: string }
-  | { type: 'stashAction'; action: 'apply' | 'drop' | 'rename'; index: number; name: string }
+  /** `hash` pins the stash; `index` and `name` are what the view showed. */
+  | { type: 'stashAction'; action: 'apply' | 'drop' | 'rename'; index: number; name: string; hash: string }
   | { type: 'stashFiles'; paths: string[]; message: string }
   | { type: 'stage' | 'unstage' | 'discard'; paths: string[] }
   | { type: 'openChange'; path: string; staged: boolean }
@@ -92,7 +101,7 @@ export type ToHost =
   /** The activity popup was opened and wants the log. */
   | { type: 'activity' }
   /** What the user answered to the question `id` of an `ask`; without a value they cancelled. */
-  | { type: 'answer'; id: number; value?: Answer };
+  | { type: 'answer'; id: number; value?: Answer });
 
 /** The text of a field, or the indexes of the chosen buttons or entries. */
 export type Answer = string | number[];
@@ -121,7 +130,7 @@ export const diffPayload = (d: ParsedDiff, images?: ImagePair): DiffPayload => (
 });
 
 /** Host -> webview. */
-export type ToWebview =
+export type ToWebview = RepoStamp & (
   | Snapshot
   | { type: 'repos'; repos: { root: string; name: string }[]; selected?: string }
   | { type: 'details'; details: CommitDetails }
@@ -153,7 +162,7 @@ export type ToWebview =
   | { type: 'conflicts'; files: string[]; output: string }
   /** The sidebar marks the new branch once it is in the data. */
   | { type: 'branchCreated'; name: string }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string });
 
 export type CheckoutMode = 'keep' | 'stash' | 'discard';
 

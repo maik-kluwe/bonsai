@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
+import { execFileSync } from 'child_process';
+import { existsSync, readFileSync } from 'fs';
+import * as path from 'path';
 import { FlowHarness } from './flowHarness';
 import { lines } from './helpers';
 import { hunkBody, parseDiff } from '../diff';
@@ -174,14 +177,62 @@ describe('files', () => {
     h.t.write('a.txt', 'changed\n');
     h.ui.confirmAnswer = false;
     await handleRepoMessage({ type: 'discard', paths: ['a.txt'] }, h.ctx);
-    assert.deepEqual(h.ui.asked, [`confirm: ${t('confirmDiscardFiles', '"a.txt"')}`]);
+    assert.deepEqual(h.ui.asked, [`confirm: ${t('confirmDiscardFilesTrash', '"a.txt"')}`]);
     assert.deepEqual(h.t.status(), [' M a.txt']);
 
     h.ui.asked = [];
     h.ui.confirmAnswer = true;
+    h.ui.trashAnswer = false; // without a trash the question says that new files are deleted
     await handleRepoMessage({ type: 'discard', paths: ['a.txt', 'b.txt'] }, h.ctx);
     assert.deepEqual(h.ui.asked, [`confirm: ${t('confirmDiscardFiles', t('nFiles', 2))}`]);
     assert.deepEqual(h.t.status(), []);
+  });
+
+  test('discard puts new files in the trash; without one Git deletes them, and after a failed trash only when the user agrees', async () => {
+    const gone = (f: string) => !existsSync(path.join(h.t.dir, f));
+    h.t.write('n1.txt', 'x\n');
+    await handleRepoMessage({ type: 'discard', paths: ['n1.txt'] }, h.ctx);
+    assert.deepEqual([gone('n1.txt'), h.ui.trashed.map(f => path.basename(f))], [true, ['n1.txt']]);
+
+    h.ui.trashAnswer = false;
+    h.t.write('n2.txt', 'x\n');
+    await handleRepoMessage({ type: 'discard', paths: ['n2.txt'] }, h.ctx);
+    assert.deepEqual([gone('n2.txt'), h.ui.trashed.length], [true, 1]);
+
+    h.ui.trashAnswer = true;
+    h.ui.trashFails = true;
+    h.t.write('n3.txt', 'x\n');
+    h.ui.asked = [];
+    let answers = [true, false];
+    h.ui.confirm = async (message: string) => { h.ui.asked.push(message); return answers.shift()!; };
+    await handleRepoMessage({ type: 'discard', paths: ['n3.txt'] }, h.ctx);
+    assert.deepEqual([gone('n3.txt'), h.ui.asked.slice(1)], [false, [t('confirmDeleteForGood')]]);
+    answers = [true, true];
+    await handleRepoMessage({ type: 'discard', paths: ['n3.txt'] }, h.ctx);
+    assert.equal(gone('n3.txt'), true);
+  });
+});
+
+describe('hunks of a file that is not UTF-8', () => {
+  test('CRLF, no newline at the end and a name with umlauts: stage, unstage and discard keep the bytes', async () => {
+    const h = new FlowHarness();
+    try {
+      const name = 'Grüße.txt', bytes = (s: string) => Buffer.from(s, 'latin1');
+      const blob = (spec: string) => execFileSync('git', ['show', spec], { cwd: h.t.dir, encoding: 'buffer' }).toString('hex');
+      h.t.commitFile(name, bytes('a\r\nb\r\nc\xe4'));
+      h.t.write(name, bytes('a\r\nM\xe4rz\r\nb\r\nc\xf6'));
+      const hunk = async (staged: boolean, action: 'stage' | 'unstage' | 'discard') => {
+        await h.repo.status();
+        const expect = hunkBody(parseDiff(await h.svc.diffLocal(name, staged, false, 3)).hunks[0]);
+        await handleRepoMessage({ type: 'hunk', path: name, staged, index: 0, action, context: 3, expect }, h.ctx);
+      };
+      await hunk(false, 'stage');
+      assert.equal(blob(`:${name}`), bytes('a\r\nM\xe4rz\r\nb\r\nc\xf6').toString('hex'));
+      await hunk(true, 'unstage');
+      assert.equal(blob(`:${name}`), blob(`HEAD:${name}`));
+      await hunk(false, 'discard');
+      assert.equal(readFileSync(path.join(h.t.dir, name)).toString('hex'), blob(`HEAD:${name}`));
+    } finally { h.dispose(); }
   });
 });
 
@@ -339,7 +390,7 @@ describe('merge, cherry-pick, reset, stash', () => {
     h.t.write('b.txt', 'stashed\n');
     h.t.git('add', 'b.txt');
     h.t.stash('work');
-    const entry = { type: 'stashAction' as const, action: 'apply' as const, index: 0, name: 'On main: work' };
+    const entry = { type: 'stashAction' as const, action: 'apply' as const, index: 0, name: 'On main: work', hash: h.t.git('rev-parse', 'stash@{0}').trim() };
 
     await handleRepoMessage(entry, h.ctx);
     assert.equal(h.t.git('stash', 'list').trim().split('\n').length, 1, 'kept');
@@ -354,7 +405,7 @@ describe('merge, cherry-pick, reset, stash', () => {
     h.t.write('a.txt', 'stashed\n');
     h.t.stash('conflicting');
     h.t.commitFile('a.txt', 'other\n');
-    await handleRepoMessage(entry, h.ctx);
+    await handleRepoMessage({ ...entry, name: 'On main: conflicting', hash: h.t.git('rev-parse', 'stash@{0}').trim() }, h.ctx);
     assert.equal(h.t.git('stash', 'list').trim().split('\n').length, 1, 'kept although the box was ticked');
     assert.equal(h.ui.informed.length, 1);
   });

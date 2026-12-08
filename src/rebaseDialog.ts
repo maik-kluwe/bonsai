@@ -1,8 +1,8 @@
 import { REBASE_SCRIPTS, scriptTags } from './webviewAssets';
 import { Status, type Repository } from './git';
-import type { GitService } from './gitService';
+import type { GitService, RebaseRange } from './gitService';
 import { planEntries, type Choice } from './interactiveRebase';
-import { lang, strings } from './i18n';
+import { lang, strings, t } from './i18n';
 import { finish } from './flows';
 import type { Ui } from './ui';
 
@@ -42,7 +42,7 @@ export const hasTrackedChanges = (repo: Repository): boolean => {
 
 /** What the dialog is about, and what its answers may touch. */
 export interface RebaseDialog {
-  range: Awaited<ReturnType<GitService['rebaseRange']>>;
+  range: RebaseRange;
   svc: GitService;
   repo: Repository;
   ui: Ui;
@@ -60,7 +60,11 @@ export async function answerRebase(m: { type: string; entries?: Choice[]; autost
     d.close();
   } else if (m.type === 'start') {
     const entries = planEntries(d.range.commits, m.entries ?? []);
+    // The window does not block the main view: a commit or a checkout since it opened makes the plan stale
+    const now = await d.svc.rebaseRangeOnto(d.range.base);
+    const hashes = (r: RebaseRange) => r.commits.map(c => c.hash).join(' ');
     d.close();
+    if (now.branch !== d.range.branch || hashes(now) !== hashes(d.range)) throw new Error(t('errIrStale'));
     await finish(d.ui, d.repo, await d.track(() => d.svc.interactiveRebase(d.range.base, entries, { autostash: !!m.autostash })));
   }
 }

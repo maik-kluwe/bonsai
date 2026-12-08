@@ -3,7 +3,7 @@ import { ForcePushMode, Status, type Change, type Repository } from './git';
 import type { GitService, Outcome } from './gitService';
 import { sanitizePullChoice, type CheckoutInfo, type CheckoutMode, type PullInfo } from './protocol';
 import { MERGE_OPTIONS, RESET_MODES, createdRemoteBranch, isAuthFailure, remoteMessages, unsupportedWithConflicts, type MergeOption, type PushOptions, type ResetMode } from './operations';
-import { checkHunk, hunkPatch, linesPatch, parseDiff } from './diff';
+import { checkHunk, hunkBody, hunkPatch, linesPatch, parseDiff, type Hunk, type ParsedDiff } from './diff';
 import { mergeInfo } from './snapshot';
 import { repoRelative } from './paths';
 import { stashLabel } from './changes';
@@ -47,6 +47,8 @@ export async function finish(ui: Ui, repo: Repository, outcome?: Outcome): Promi
   await repo.status();
   if (outcome?.conflicted) {
     await ui.conflicts(outcome.output, repo.state.mergeChanges.map(c => repoRelative(repo.rootUri.fsPath, c.uri.fsPath)));
+  } else if (outcome?.stopped) {
+    ui.error(`${t('rebaseStopped')}\n${outcome.stopped}`);
   }
 }
 
@@ -167,9 +169,14 @@ export async function runRebase(c: FlowCtx, ref: string): Promise<void> {
   await finish(c.ui, c.repo, await c.svc.rebase(ref, { autostash: picks.length > 0 }));
 }
 
-/** Continues a stopped rebase; refused while conflicts are open. */
+/**
+ * Continues a stopped rebase; refused while conflicts are open. Where Git refused a new message, Continue would go on
+ * without it, so it asks first unless the commit has been amended to another message.
+ */
 export async function runRebaseContinue(c: FlowCtx): Promise<void> {
   if (c.repo.state.mergeChanges.length) throw new Error(t('errConflicts'));
+  if ((await c.svc.mergeState())?.rebase?.refused && await c.svc.refusedMessagePending()
+    && !(await c.ui.confirm(t('confirmContinueRefused'), t('rebaseContinue')))) return;
   await finish(c.ui, c.repo, await c.svc.rebaseContinue());
 }
 
@@ -198,15 +205,39 @@ export async function runAbort(c: FlowCtx): Promise<void> {
  * Apply a stash as Fork does: a checkbox decides whether the stash is deleted afterwards. It is kept when
  * the apply stops on conflicts, because the files are only half applied and the stash is the way back.
  */
-export async function runApplyStash(c: FlowCtx, index: number, name: string): Promise<void> {
+export async function runApplyStash(c: FlowCtx, m: StashTarget): Promise<void> {
+  const hash = await pickedStash(c, m);
   const picks = await c.ui.pickMany(
     [{ id: 'delete', label: t('optDeleteStash'), detail: t('optDeleteStashDetail'), picked: false }],
-    { title: t('applyStashTitle'), placeHolder: t('applyStashHint'), action: t('apply'), facts: [[t('stashToApply'), `stash@{${index}} ${stashLabel(name)}`]] },
+    { title: t('applyStashTitle'), placeHolder: t('applyStashHint'), action: t('apply'), facts: [[t('stashToApply'), `stash@{${await stashIndexNow(c, hash, m.name)}} ${stashLabel(m.name)}`]] },
   );
   if (!picks) return;
-  const outcome = await c.svc.applyStash(index);
-  if (!outcome.conflicted && picks.length > 0) await c.repo.dropStash(index);
+  const outcome = await c.svc.applyStash(hash);
+  const drop = !outcome.conflicted && picks.length > 0;
+  const index = drop ? await c.svc.stashIndex(hash) : undefined;
+  if (index !== undefined) await c.api(c.repo.dropStash(index));
   await finish(c.ui, c.repo, outcome);
+  if (drop && index === undefined) throw new Error(t('errStashGone', stashLabel(m.name)));
+}
+
+/** A stash as the view names it. `hash` pins it; `index` and `name` are what the view showed. */
+export interface StashTarget { index: number; name: string; hash: string }
+
+/**
+ * The hash of the stash the user picked, after checking that it still exists. Positions shift whenever a stash is
+ * pushed (terminal, autostash, another tool), so the stash is pinned by its hash and its index is looked up again right
+ * before each Git call that needs one.
+ */
+async function pickedStash(c: FlowCtx, m: StashTarget): Promise<string> {
+  await stashIndexNow(c, m.hash, m.name);
+  return m.hash;
+}
+
+/** Where the stash `hash` is now; it may have moved or gone since the view was drawn or a dialog opened. */
+async function stashIndexNow(c: FlowCtx, hash: string, name: string): Promise<number> {
+  const index = await c.svc.stashIndex(hash);
+  if (index === undefined) throw new Error(t('errStashGone', stashLabel(name)));
+  return index;
 }
 
 /** Stashes chosen files. The Git extension does not hear of this at once, and the lists would show the files for seconds. */
@@ -215,17 +246,18 @@ export async function runStashFiles(c: FlowCtx, paths: string[], message: string
   await c.repo.status();
 }
 
-export async function runStashAction(c: FlowCtx, m: { action: 'apply' | 'drop' | 'rename'; index: number; name: string }): Promise<void> {
+export async function runStashAction(c: FlowCtx, m: StashTarget & { action: 'apply' | 'drop' | 'rename' }): Promise<void> {
+  if (m.action === 'apply') return runApplyStash(c, m);
+  const hash = await pickedStash(c, m);
   switch (m.action) {
-    case 'apply': return runApplyStash(c, m.index, m.name);
     case 'drop':
-      if (await c.ui.confirm(t('confirmDropStash', m.name), t('delete'))) await c.api(c.repo.dropStash(m.index));
+      if (await c.ui.confirm(t('confirmDropStash', m.name), t('delete'))) await c.api(c.repo.dropStash(await stashIndexNow(c, hash, m.name)));
       return;
     case 'rename': {
       // As in Fork: show without the Git prefix ("On main: ") and save exactly the entered text
       const shownName = stashLabel(m.name);
       const message = await c.ui.input(t('promptStashName'), shownName);
-      if (message && message !== shownName) await c.svc.renameStash(m.index, message);
+      if (message && message !== shownName) await c.svc.renameStash(await stashIndexNow(c, hash, m.name), message);
     }
   }
 }
@@ -247,32 +279,88 @@ export function findChange(repo: Repository, rel: string, staged: boolean): Chan
   return list.find(x => repoRelative(repo.rootUri.fsPath, x.uri.fsPath) === rel);
 }
 
+/**
+ * The diff of `rel` to build a patch from, once hunk `index` has been found to be the one the view showed (`expect`).
+ * The patch is made of the file's bytes, read as Latin-1 so that every byte is one character and goes back unchanged
+ * (`toBytes`); the view decodes the same diff as UTF-8, so the check does too. Where a textconv driver shows other text
+ * than the file holds, the hunk is looked up in the view's diff, and the real one is taken only if it has the same
+ * place and shape.
+ */
+async function patchSource(c: FlowCtx, rel: string, staged: boolean, index: number, context: number, expect: string[]): Promise<ParsedDiff> {
+  const untracked = findChange(c.repo, rel, staged)?.status === Status.UNTRACKED;
+  const diff = parseDiff((await c.svc.diffPatch(rel, staged, untracked, context)).toString('latin1'));
+  const shown = (h: Hunk | undefined) => h && JSON.stringify(hunkBody(h).map(l => Buffer.from(l, 'latin1').toString('utf8')));
+  if (shown(diff.hunks[index]) === JSON.stringify(expect)) return diff;
+  const view = parseDiff(await c.svc.diffLocal(rel, staged, untracked, context));
+  checkHunk(view, index, expect);
+  const shape = (d: ParsedDiff) => {
+    const h = d.hunks[index];
+    return JSON.stringify([d.hunks.length, /^@@ [^@]* @@/.exec(h?.header ?? '')?.[0], h?.lines.map(l => l.t)]);
+  };
+  if (shape(view) !== shape(diff)) throw new Error(t('errHunkConverted'));
+  return diff;
+}
+
+/** A patch built from a diff read as Latin-1, back to the bytes it was read from. */
+const toBytes = (patch: string) => Buffer.from(patch, 'latin1');
+
 /** Stage, unstage or (after asking) discard one hunk of the diff of `path`. */
 export async function applyHunk(c: FlowCtx, m: { path: string; staged: boolean; index: number; action: PatchAction; context: number; expect: string[] }): Promise<void> {
-  const untracked = findChange(c.repo, m.path, m.staged)?.status === Status.UNTRACKED;
-  const diff = parseDiff(await c.svc.diffLocal(m.path, m.staged, untracked, m.context));
-  checkHunk(diff, m.index, m.expect);
+  const diff = await patchSource(c, m.path, m.staged, m.index, m.context, m.expect);
   const patch = hunkPatch(diff, m.index);
   if (m.action === 'discard' && !(await c.ui.confirm(t('confirmDiscardHunk'), t('discard')))) return;
-  await c.svc.apply(patch, patchMode(m.action));
+  await c.svc.apply(toBytes(patch), patchMode(m.action));
   await c.repo.status();
 }
 
 /** Stage, unstage or (after asking) discard single lines of one hunk; `lines` are indices into the hunk's lines. */
 export async function applyLines(c: FlowCtx, m: { path: string; staged: boolean; hunk: number; lines: number[]; action: PatchAction; context: number; expect: string[] }): Promise<void> {
-  const untracked = findChange(c.repo, m.path, m.staged)?.status === Status.UNTRACKED;
-  const diff = parseDiff(await c.svc.diffLocal(m.path, m.staged, untracked, m.context));
-  checkHunk(diff, m.hunk, m.expect);
+  const diff = await patchSource(c, m.path, m.staged, m.hunk, m.context, m.expect);
   const patch = linesPatch(diff, m.hunk, m.lines, m.action === 'stage' ? 'forward' : 'reverse');
   if (m.action === 'discard' && !(await c.ui.confirm(t('confirmDiscardLines', m.lines.length), t('discard')))) return;
-  await c.svc.apply(patch, { ...patchMode(m.action), recount: true });
+  await c.svc.apply(toBytes(patch), { ...patchMode(m.action), recount: true });
   await c.repo.status();
 }
 
-/** Throws away the changes to `paths` after asking; new files are deleted. */
+/**
+ * Throws away the changes to `paths` after asking. It does what vscode.git's discard does, but takes the names
+ * literally: its `git checkout` and `git clean` read "[ab].txt" as a pattern that also matches a.txt and b.txt.
+ * Untracked files go to the trash, as there (setting `git.discardUntrackedChangesToTrash`); where the trash is off they
+ * are deleted, and where it fails only after a second question. Tracked files go back to what the index holds (staged
+ * changes stay), submodules to the commit the repository records. Files in neither list (conflicts, staged only) stay.
+ */
 export async function discardFiles(c: FlowCtx, paths: string[]): Promise<void> {
   const label = paths.length === 1 ? `"${paths[0]}"` : t('nFiles', paths.length);
-  if (await c.ui.confirm(t('confirmDiscardFiles', label), t('discard'))) await c.api(c.repo.clean(paths.map(p => abs(c.repo, p))));
+  if (!(await c.ui.confirm(t(c.ui.trashes() ? 'confirmDiscardFilesTrash' : 'confirmDiscardFiles', label), t('discard')))) return;
+  await c.repo.status(); // what each file is decides what happens to it, so it must be known as of now
+  const s = c.repo.state, root = c.repo.rootUri.fsPath;
+  const submodules = new Set((s.submodules ?? []).map(m => repoRelative(root, path.join(root, m.path))));
+  const status = new Map([...s.workingTreeChanges, ...s.untrackedChanges].map(ch => [repoRelative(root, ch.uri.fsPath), ch.status]));
+  const untracked: string[] = [], tracked: string[] = [], subs: string[] = [];
+  for (const p of paths) {
+    const st = status.get(p);
+    if (submodules.has(p)) subs.push(p);
+    else if (st === Status.UNTRACKED || st === Status.IGNORED) untracked.push(p);
+    else if (st !== undefined) tracked.push(p);
+  }
+  await removeUntracked(c, untracked);
+  await c.svc.discardTracked(tracked);
+  await c.svc.updateSubmodules(subs);
+  await c.repo.status();
+}
+
+/** Untracked files to the trash where vscode.git would use it; otherwise, or after asking when the trash fails, deleted. */
+async function removeUntracked(c: FlowCtx, rels: string[]): Promise<void> {
+  if (!rels.length) return;
+  if (c.ui.trashes()) {
+    try {
+      await c.api(c.ui.trash(rels.map(p => abs(c.repo, p))));
+      return;
+    } catch {
+      if (!(await c.ui.confirm(t('confirmDeleteForGood'), t('delete')))) return;
+    }
+  }
+  await c.svc.deleteUntracked(rels);
 }
 
 export const stageFiles = (c: FlowCtx, paths: string[]) => c.api(c.repo.add(paths.map(p => abs(c.repo, p))));
@@ -280,7 +368,7 @@ export const unstageFiles = (c: FlowCtx, paths: string[]) => c.api(c.repo.revert
 
 // Same rules as the commit button in the webview (media/commitbox.js)
 const { commitBlocker } = require('../media/commitbox.js') as {
-  commitBlocker(s: { message: string; amend: boolean; staged: number; merge?: { conflicts: number; kind?: string } }): 'rebasing' | 'noMessage' | 'conflicts' | 'nothingStaged' | null;
+  commitBlocker(s: { message: string; amend: boolean; staged: number; merge?: { conflicts: number; kind?: string; rebase?: { refused?: boolean } } }): 'rebasing' | 'noMessage' | 'conflicts' | 'nothingStaged' | null;
 };
 
 const COMMIT_ERROR = { rebasing: 'errRebasing', noMessage: 'errNoMessage', conflicts: 'errConflicts', nothingStaged: 'errNothingStaged' } as const;
@@ -292,6 +380,8 @@ export async function runCommit(c: FlowCtx, message: string, amend: boolean): Pr
   const blocker = commitBlocker({ message, amend, staged: s.indexChanges.length, merge });
   if (blocker) throw new Error(t(COMMIT_ERROR[blocker]));
   await c.api(c.repo.commit(message, { amend }));
+  // Concluding a merge that a pull with autostash stopped: the staged files come back as staged
+  await c.svc.afterCommit();
 }
 
 // ---------- Toolbar ----------
@@ -308,9 +398,13 @@ export async function runAction(c: FlowCtx, action: 'stash' | 'snapshot'): Promi
       // Snapshot: save the state as a stash, working copy stays unchanged
       const message = await ui.input(t('promptSnapshotMsg'));
       if (message === undefined) return;
+      // Without local changes Git saves nothing; stash@{0} would then be an older stash
+      const before = await c.svc.stashTop();
       await c.api(repo.createStash({ message: message || undefined, includeUntracked: true }));
+      const saved = await c.svc.stashTop();
+      if (!saved || saved === before) { ui.info(t('noLocalChanges')); return; }
       // --index: staged changes stay staged (repo.applyStash does not know the option)
-      await c.svc.applyStashWithIndex(0);
+      await c.svc.applyStashWithIndex(saved);
       return repo.status();
     }
   }
@@ -571,13 +665,13 @@ export async function runCheckoutWith(c: FlowCtx, ref: string, mode: CheckoutMod
     await runCheckout(c, ref);
   } catch (e) {
     // Not switched: the changes go straight back to where they were
-    if (stashed) await c.svc.reapplyStash();
+    if (stashed) await c.svc.reapplyStash(stashed);
     await c.repo.status();
     throw e;
   }
   let outcome: Outcome | undefined;
   try {
-    outcome = stashed ? await c.svc.reapplyStash() : undefined;
+    outcome = stashed ? await c.svc.reapplyStash(stashed) : undefined;
   } catch (e) {
     await c.repo.status();
     throw new Error(`${t('errStashKept')}\n${(e as Error).message}`);

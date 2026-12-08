@@ -31,6 +31,8 @@ export interface Ui {
   /** An operation stopped on conflicts: the files, and what Git printed. The banner in the panel takes over from there. */
   conflicts(output: string, files: string[]): Promise<void>;
   error(message: string): void;
+  /** A hint that is no error, such as "nothing to do". */
+  info(message: string): void;
   /** Text input; undefined if cancelled. */
   input(prompt: string, value?: string): Promise<string | undefined>;
   pick<T extends PickItem>(items: T[], o: PickOptions): Promise<T | undefined>;
@@ -42,6 +44,10 @@ export interface Ui {
    * such as a pre-push hook. The returned function adds text to it.
    */
   liveOutput(title: string): (text: string) => void;
+  /** Whether discarded untracked files go to the trash, as vscode.git decides it (its setting, no remote window, no snap). */
+  trashes(): boolean;
+  /** Moves files (absolute paths) to the trash; throws when that fails. */
+  trash(files: string[]): Promise<void>;
 }
 
 export const vscodeUi: Ui = {
@@ -57,6 +63,9 @@ export const vscodeUi: Ui = {
   },
   error(message) {
     void vscode.window.showErrorMessage(message);
+  },
+  info(message) {
+    void vscode.window.showInformationMessage(message);
   },
   input(prompt, value) {
     return Promise.resolve(vscode.window.showInputBox({ prompt, value }));
@@ -76,6 +85,14 @@ export const vscodeUi: Ui = {
     channel.clear();
     channel.show(true); // the Bonsai panel keeps the focus
     return text => channel.append(text);
+  },
+  trashes() {
+    // The same test as vscode.git's: a remote window or a snap has no trash it could reach
+    const snap = process.platform === 'linux' && !!process.env.SNAP && !!process.env.SNAP_REVISION;
+    return vscode.workspace.getConfiguration('git').get<boolean>('discardUntrackedChangesToTrash', true) && vscode.env.remoteName === undefined && !snap;
+  },
+  async trash(files) {
+    for (const file of files) await vscode.workspace.fs.delete(vscode.Uri.file(file), { useTrash: true });
   },
 };
 

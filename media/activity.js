@@ -62,9 +62,9 @@
       const target = /** @type {Node} */ (e.target);
       if (!pop.hidden && !pop.contains(target) && !button.contains(target)) close();
     });
+    // Escape is main.js's business: it closes the topmost window first, and a dialog lies above this popup
     document.addEventListener('keydown', e => {
       if (pop.hidden) return;
-      if (e.key === 'Escape') { close(); return; }
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
       const i = Math.max(0, entries.findIndex(x => x.id === selectedId));
       const next = entries[Math.min(entries.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))];
@@ -75,6 +75,9 @@
     });
 
     return {
+      get isOpen() { return !pop.hidden; },
+      close,
+
       /** The host sends the whole log whenever it grows or the popup asks for it. */
       update(list) {
         const wasNewest = selectedId === undefined || selectedId === entries[0]?.id;

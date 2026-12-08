@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 
 type Fields = { subject: string; body: string };
-type State = { message: string; amend: boolean; staged: number; merge?: { conflicts: number; kind?: string } };
+type State = { message: string; amend: boolean; staged: number; merge?: { conflicts: number; kind?: string; rebase?: { refused?: boolean } } };
 interface Prefill { update(merge: { hash: string; message: string } | undefined, fields: Fields): Fields | null }
 const { splitMessage, joinMessage, commitBlocker, createPrefill }: {
   splitMessage(m: string): Fields;
@@ -60,6 +60,13 @@ describe('commitBlocker', () => {
   test('during a rebase the commit box never commits: Continue does', () => {
     for (const conflicts of [0, 2]) assert.equal(commitBlocker(ok({ merge: { conflicts, kind: 'rebase' } })), 'rebasing');
     assert.equal(commitBlocker(ok({ message: '', merge: { conflicts: 0, kind: 'rebase' } })), 'rebasing');
+  });
+
+  test('except where Git refused a new message: then the usual rules hold, Amend included', () => {
+    const merge = { conflicts: 0, kind: 'rebase', rebase: { refused: true } };
+    assert.equal(commitBlocker(ok({ staged: 0, amend: true, merge })), null);
+    assert.equal(commitBlocker(ok({ staged: 0, merge })), 'nothingStaged');
+    assert.equal(commitBlocker(ok({ message: '', amend: true, merge })), 'noMessage');
   });
 
   test('a missing message wins over conflicts', () => {

@@ -21,6 +21,12 @@ export const VIEW_TYPES = [
   'mergeEditor', 'interactiveRebase', 'interactiveRebaseOnto', 'compareLocal', 'copyCommitInfo', 'openUrl', 'answer',
 ] as const satisfies readonly ToHost['type'][];
 
+/**
+ * The messages that are not about the repository on screen, so their stamp (`root`) does not matter: everything else
+ * the view sent for a repository it showed before a switch is dropped. `selectRepo` names the one to show next.
+ */
+export const UNBOUND_TYPES: readonly ToHost['type'][] = ['ready', 'answer', 'selectRepo', 'saveLook', 'activity', 'copy'];
+
 export type ViewType = typeof VIEW_TYPES[number];
 export type RepoType = Exclude<ToHost['type'], ViewType>;
 /** The message of type K; also finds `stage`, which shares one union member with `unstage` and `discard`. */

@@ -31,8 +31,13 @@
       if (f && !inlineDiffs.has(path)) post({ type: 'fileDiff', hash: current.hash, parent: current.parents[0], ...f });
     }
 
-    /** Same for the Changes tab, with the context lines of the toolbar. */
+    /**
+     * Same for the Changes tab, with the context lines of the toolbar. The toolbar of Local Changes shares the look: when
+     * it was changed there, the diffs fetched so far are outdated.
+     */
     function requestChange(/** @type {string} */ path) {
+      const cached = changeDiffs.get(path);
+      if (cached && !look.accepts(cached, true)) changeDiffs.clear();
       const f = fileAt(path);
       if (f && !changeDiffs.has(path)) {
         post({ type: 'fileDiff', hash: current.hash, parent: current.parents[0], ...f, context: look.asked(), ...(look.value.iws ? { ignoreSpace: true } : {}) });

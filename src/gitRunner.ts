@@ -19,15 +19,28 @@ export class GitRunner {
    * @param okCodes additional exit codes that are not errors (`diff --no-index` returns 1 on differences)
    * @param env    set on top of the environment of the extension host
    */
-  async run(args: string[], stdin?: string, okCodes: number[] = [], env?: NodeJS.ProcessEnv): Promise<string> {
+  async run(args: string[], stdin?: string | Buffer, okCodes: number[] = [], env?: NodeJS.ProcessEnv): Promise<string> {
     return (await this.runOutput(args, stdin, okCodes, env)).stdout;
+  }
+
+  /** Like `run`, with stdout as raw bytes: a patch must reach `git apply` byte for byte, whatever the encoding of the file. */
+  runBytes(args: string[], okCodes: number[] = []): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      execFile(this.gitPath, args, { cwd: this.root, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+        const code = (err as NodeJS.ErrnoException & { code?: unknown })?.code;
+        const failed = !!err && !(typeof code === 'number' && okCodes.includes(code));
+        this.trace?.(args, '', stderr.toString(), !failed);
+        if (failed) reject(Object.assign(new Error(stderr.toString().trim() || err!.message), { stdout: '', stderr: stderr.toString() }));
+        else resolve(stdout);
+      });
+    });
   }
 
   /**
    * Like `run`, for commands that report on stderr even when they succeed (`git push`).
    * @param onOutput gets what the command prints while it runs (stdout and stderr as they come), e.g. for a hook that takes a while
    */
-  runOutput(args: string[], stdin?: string, okCodes: number[] = [], env?: NodeJS.ProcessEnv, onOutput?: (chunk: string) => void): Promise<{ stdout: string; stderr: string }> {
+  runOutput(args: string[], stdin?: string | Buffer, okCodes: number[] = [], env?: NodeJS.ProcessEnv, onOutput?: (chunk: string) => void): Promise<{ stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
       const child = execFile(this.gitPath, args, { cwd: this.root, maxBuffer: 64 * 1024 * 1024, ...(env && { env: { ...process.env, ...env } }) }, (err, stdout, stderr) => {
         const code = (err as NodeJS.ErrnoException & { code?: unknown })?.code;

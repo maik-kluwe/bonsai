@@ -75,7 +75,35 @@
     return { todo: lines.join('\n') + '\n', messages };
   }
 
-  const api = { ACTIONS, groups, problem, analyse, build };
+  /**
+   * After a change of the plan (an action, the order): a message the user wrote for a head takes in the message of a
+   * squash that now melts into it, and gives back the text of one that no longer does, if it is still there as it was
+   * appended. Messages the user did not write follow `analyse` anyway.
+   * @param before the entries before the change, oldest first
+   * @param after the same entries after it, oldest first
+   * @returns `after`, with `edited` adjusted where needed (new objects there)
+   */
+  function carryEdits(before, after) {
+    const squashesOf = entries => new Map(groups(entries).map(g =>
+      [entries[g.head].hash, g.members.filter(i => entries[i].action === 'squash').map(i => entries[i])]));
+    const was = squashesOf(before), now = squashesOf(after);
+    return after.map(e => {
+      if (typeof e.edited !== 'string' || !was.has(e.hash) || !now.has(e.hash)) return e;
+      const old = was.get(e.hash), cur = now.get(e.hash);
+      let text = e.edited;
+      for (const x of old.filter(x => !cur.some(y => y.hash === x.hash))) {
+        const part = '\n\n' + x.message.trim();
+        // as appended: a paragraph of its own, not the start of one the user went on writing
+        let at = text.lastIndexOf(part);
+        while (at >= 0 && at + part.length < text.length && text[at + part.length] !== '\n') at = at > 0 ? text.lastIndexOf(part, at - 1) : -1;
+        if (at >= 0) text = text.slice(0, at) + text.slice(at + part.length);
+      }
+      for (const x of cur.filter(x => !old.some(y => y.hash === x.hash))) text = text.trimEnd() + '\n\n' + x.message.trim();
+      return text === e.edited ? e : { ...e, edited: text };
+    });
+  }
+
+  const api = { ACTIONS, groups, problem, analyse, build, carryEdits };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BonsaiRebasePlan = api;
 })(typeof window !== 'undefined' ? window : globalThis);

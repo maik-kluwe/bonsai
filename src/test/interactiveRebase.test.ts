@@ -11,6 +11,7 @@ const plan: {
   problem(e: Entry[]): string | null;
   analyse(e: Entry[]): { needsMessage: boolean; defaultMessage: string }[];
   build(e: Entry[], p: (n: number) => string): { todo: string; messages: string[] };
+  carryEdits(before: Entry[], after: Entry[]): Entry[];
 } = require('../../media/rebaseplan.js');
 
 const e = (hash: string, action: string, message = hash, edited?: string): Entry => ({ hash, action, message, edited });
@@ -51,6 +52,21 @@ describe('rebase plan', () => {
     assert.equal(plan.problem([e('a', 'reword', 'old', '  ')]), 'emptyMessage');
     assert.equal(plan.problem([e('a', 'pick'), e('b', 'reword')]), null);
     assert.throws(() => plan.build([e('a', 'drop')], path1), /not valid/);
+  });
+
+  test('a message the user wrote takes a new squash in and gives back one that leaves, if it is unchanged', () => {
+    const edited = (x: Entry[]) => x.map(y => y.edited);
+    const before = [e('a', 'reword', 'one', 'mine'), e('b', 'pick', 'two'), e('c', 'pick', 'three')];
+    const squashed = plan.carryEdits(before, [before[0], { ...before[1], action: 'squash' }, before[2]]);
+    assert.deepEqual(edited(squashed), ['mine\n\ntwo', undefined, undefined]);
+    // taken back: the text goes again; changed by the user: it stays
+    assert.deepEqual(edited(plan.carryEdits(squashed, [squashed[0], { ...squashed[1], action: 'pick' }, squashed[2]])), ['mine', undefined, undefined]);
+    const typed = [{ ...squashed[0], edited: 'mine\n\ntwo, rewritten' }, squashed[1], squashed[2]];
+    assert.deepEqual(edited(plan.carryEdits(typed, [typed[0], { ...typed[1], action: 'fixup' }, typed[2]])), ['mine\n\ntwo, rewritten', undefined, undefined]);
+    // a fixup or a head without a written message changes nothing
+    assert.deepEqual(edited(plan.carryEdits(before, [before[0], { ...before[1], action: 'fixup' }, before[2]])), ['mine', undefined, undefined]);
+    const plain = [e('a', 'pick', 'one'), e('b', 'pick', 'two')];
+    assert.deepEqual(edited(plan.carryEdits(plain, [plain[0], { ...plain[1], action: 'squash' }])), [undefined, undefined]);
   });
 });
 

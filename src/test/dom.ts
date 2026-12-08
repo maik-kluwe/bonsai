@@ -130,9 +130,10 @@ export class WebviewPage {
     return [...this.document.querySelectorAll('.row')].map(r => (r.textContent ?? '').replace(/\s+/g, ' ').trim());
   }
 
-  /** The messages of one type that the view posted. */
+  /** The messages of one type that the view posted, without the stamp of the repository on screen (`root`; `sent` keeps it). */
   sentOf<T extends ToHost['type']>(type: T): Extract<ToHost, { type: T }>[] {
-    return this.sent.filter((m): m is Extract<ToHost, { type: T }> => m.type === type);
+    return this.sent.filter((m): m is Extract<ToHost, { type: T }> => m.type === type)
+      .map(m => { if (m.type === 'selectRepo') return m; const { root: _stamp, ...rest } = m; return rest as typeof m; });
   }
 
   /** What a user would read: the visible text of an element, spaces folded. */

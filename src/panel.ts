@@ -4,14 +4,14 @@ import { AsyncLocalStorage } from 'async_hooks';
 import { Status, type API, type Change, type Repository } from './git';
 import { GitService, type CommitInfo, type MergeState, type RefInfo } from './gitService';
 import { parseDiff } from './diff';
-import { preferredRepo, repoRelative, sameRepo } from './paths';
+import { preferredRepo, repoRelative, sameRepo, sameRoot } from './paths';
 import { isConflict, type ChangeItem } from './changes';
 import { changeItems, readLocalDiff, remoteFields } from './readSnapshot';
 import { avatarHashes } from './avatars';
 import { buildSnapshot, mergeInfo, snapshotSignature, type MergeInfo } from './snapshot';
 import { coalesced } from './coalesced';
 import { diffPayload, isToHost, sanitizeLook, type ToHost, type ToWebview } from './protocol';
-import { READ_ONLY_TYPES, handleRepoMessage, type MessageCtx } from './messages';
+import { READ_ONLY_TYPES, UNBOUND_TYPES, handleRepoMessage, type MessageCtx } from './messages';
 import { changeView, commitDiffRefs, compareRefs, type DiffSide } from './diffTargets';
 import { apiErrorMessage } from './operations';
 import { pageHtml } from './pageHtml';
@@ -27,6 +27,9 @@ const LOOK_KEY = 'bonsai.diffLook';
 
 /** The activity log entry the running action belongs to; Git commands and API calls find it here without being passed it. */
 const currentAction = new AsyncLocalStorage<ActivityRecorder | undefined>();
+
+/** The repository that was shown when the message being handled arrived; its answers and questions are about that one. */
+const messageRepo = new AsyncLocalStorage<Repository | undefined>();
 
 /** Refs and HEAD are part of the key, so they stay as true as the commits. */
 interface LoadedLog {
@@ -86,7 +89,7 @@ export class BonsaiPanel implements vscode.Disposable {
     this.disposables.push(
       this.panel.onDidDispose(() => this.dispose()),
       this.panel.onDidChangeViewState(e => { if (e.webviewPanel.visible) this.scheduleRefresh(); }),
-      this.panel.webview.onDidReceiveMessage((m: unknown) => { if (isToHost(m)) void this.onMessage(m); }),
+      this.panel.webview.onDidReceiveMessage((m: unknown) => { if (isToHost(m)) void messageRepo.run(this.repo, () => this.onMessage(m)); }),
       git.onDidOpenRepository(() => this.pickRepo()),
       git.onDidCloseRepository(() => this.pickRepo()),
     );
@@ -142,6 +145,7 @@ export class BonsaiPanel implements vscode.Disposable {
     if (!sameRepo(repo, this.repo)) {
       this.logCache = undefined;
       this.logLimit = 0;
+      this.prompts.cancel(); // a question about the repository shown so far must not be answered in front of this one
     }
     this.repo = repo;
     this.lastSig = undefined;
@@ -176,15 +180,17 @@ export class BonsaiPanel implements vscode.Disposable {
   }
 
   /** Runs `fn` and adds what it did to the activity log. Errors are logged and thrown on. */
-  private async logged<T>(desc: { title: string; subtitle?: string }, fn: () => Promise<T>): Promise<T> {
+  private async logged<T>(desc: { title: string; subtitle?: string }, fn: () => Promise<T>, repo = this.repo): Promise<T> {
     const rec = new ActivityRecorder();
+    // The repository the action started in: another one may be shown by the time it ends
+    const name = repo ? path.basename(repo.rootUri.fsPath) : '';
     try {
       return await currentAction.run(rec, fn);
     } catch (e) {
       rec.error ??= String((e as Error).message ?? e);
       throw e;
     } finally {
-      const entry = BonsaiPanel.activity.record(desc, this.repo ? path.basename(this.repo.rootUri.fsPath) : '', rec);
+      const entry = BonsaiPanel.activity.record(desc, name, rec);
       if (entry) this.post({ type: 'activity', entries: BonsaiPanel.activity.entries });
     }
   }
@@ -195,12 +201,12 @@ export class BonsaiPanel implements vscode.Disposable {
     return repoRelative(this.repo!.rootUri.fsPath, uri.fsPath);
   }
 
-  private changeItems(changes: readonly Change[]): ChangeItem[] {
-    return changeItems(this.repo!.rootUri.fsPath, changes);
+  private changeItems(repo: Repository, changes: readonly Change[]): ChangeItem[] {
+    return changeItems(repo.rootUri.fsPath, changes);
   }
 
   /** Reads and sends the state now; a call during a running read leads to one more read afterwards. */
-  private readonly read = coalesced(() => this.load());
+  private readonly read = coalesced(() => messageRepo.run(undefined, () => this.load())); // reads the repository shown now, not the one of a message
   private refresh() {
     clearTimeout(this.refreshTimer);
     return this.read();
@@ -215,10 +221,11 @@ export class BonsaiPanel implements vscode.Disposable {
     const log = this.logCache;
     const s = repo.state;
     if (!log || log.head !== s.HEAD?.commit) return false;
-    const staged = this.changeItems(s.indexChanges);
-    const unstaged = this.changeItems([...s.mergeChanges, ...s.workingTreeChanges, ...s.untrackedChanges]);
+    const staged = this.changeItems(repo, s.indexChanges);
+    const unstaged = this.changeItems(repo, [...s.mergeChanges, ...s.workingTreeChanges, ...s.untrackedChanges]);
     const merge = mergeInfo(this.merge, s.mergeChanges.length, t('incomingSide'));
-    const sig = snapshotSignature(log.key, s.HEAD?.name, staged, unstaged, merge);
+    const { remotes, providers } = remoteFields(s.remotes);
+    const sig = snapshotSignature(log.key, s.HEAD?.name, staged, unstaged, merge, remotes, providers);
     if (sig === this.lastSig) return false;
     this.lastSig = sig;
     this.sendSnapshot(repo, log, staged, unstaged, merge);
@@ -232,39 +239,49 @@ export class BonsaiPanel implements vscode.Disposable {
       refs: log.refs, head: log.head, currentBranch: s.HEAD?.name, staged, unstaged, merge, ...remoteFields(s.remotes),
       worktreeSubject: n => t('worktreeRow', n), now: Date.now() / 1000,
     });
-    this.post(this.gravatar ? { ...snapshot, avatars: avatarHashes(snapshot.commits) } : snapshot);
+    this.post(this.gravatar ? { ...snapshot, avatars: avatarHashes(snapshot.commits) } : snapshot, repo);
   }
 
   private async load() {
     const svc = this.service();
     const repo = this.repo;
     if (!svc || !repo) {
-      this.post({ type: 'data', commits: [], more: false, rows: [], refs: [], maxWidth: 0, staged: [], unstaged: [], changeCount: 0 });
+      this.post({ type: 'data', commits: [], more: false, rows: [], refs: [], maxWidth: 0, staged: [], unstaged: [], changeCount: 0 }, undefined);
       return;
     }
+    // Another repository may be chosen while Git answers: what was read of this one is dropped then, and the read that
+    // the switch asked for (`coalesced`) follows
+    const switched = () => !sameRepo(repo, this.repo);
     try {
       const listsSent = this.sendKnownLists(repo);
       const [refs, head, merge] = await Promise.all([svc.refs(), svc.head(), svc.mergeState()]);
+      if (switched()) return;
       this.merge = merge;
       const max = vscode.workspace.getConfiguration('bonsai').get<number>('maxCommits', 1000);
-      if (this.logLimit < max) this.logLimit = max; // also follows a lowered or raised setting
+      if (this.logLimit < max) this.logLimit = max; // follows a raised setting; a lowered one applies from the next repository on
       const limit = this.logLimit;
       const key = `${limit}|${head ?? ''}|${JSON.stringify(refs)}`;
-      if (this.logCache?.key !== key) this.logCache = { key, commits: await svc.log(limit), refs, head };
+      if (this.logCache?.key !== key) {
+        const commits = await svc.log(limit);
+        if (switched()) return;
+        this.logCache = { key, commits, refs, head };
+      }
 
       const s = repo.state;
-      const staged = this.changeItems(s.indexChanges);
-      const unstaged = this.changeItems([...s.mergeChanges, ...s.workingTreeChanges, ...s.untrackedChanges]);
+      const staged = this.changeItems(repo, s.indexChanges);
+      const unstaged = this.changeItems(repo, [...s.mergeChanges, ...s.workingTreeChanges, ...s.untrackedChanges]);
       const mInfo = mergeInfo(merge, s.mergeChanges.length, t('incomingSide'));
 
-      const sig = snapshotSignature(key, s.HEAD?.name, staged, unstaged, mInfo);
+      const { remotes, providers } = remoteFields(s.remotes);
+      const sig = snapshotSignature(key, s.HEAD?.name, staged, unstaged, mInfo, remotes, providers);
       // A packet that went out above makes the view read its diff anyway
       if (sig === this.lastSig) { if (!listsSent) this.post({ type: 'recheck' }); return; }
       this.lastSig = sig;
       this.sendSnapshot(repo, this.logCache, staged, unstaged, mInfo);
     } catch (e) {
+      if (switched()) return;
       this.lastSig = undefined; // next refresh should clear the error notice again
-      this.post({ type: 'error', message: String((e as Error).message ?? e) });
+      this.post({ type: 'error', message: String((e as Error).message ?? e) }, repo);
     }
   }
 
@@ -272,6 +289,11 @@ export class BonsaiPanel implements vscode.Disposable {
 
   private async onMessage(m: ToHost): Promise<void> {
     const described = describeAction(m);
+    // Sent for the repository the view showed before a switch, before the view had heard of it
+    if (m.root !== undefined && !UNBOUND_TYPES.includes(m.type) && !sameRoot(m.root, this.repo?.rootUri.fsPath)) {
+      if (described) void vscode.window.showWarningMessage(t('repoSwitched', described.title));
+      return;
+    }
     // Runs again inside logged(); the recorder is then set and the message is handled for real
     if (described && !currentAction.getStore()) return this.logged(described, () => this.onMessage(m)).catch(() => undefined);
     const repo = this.repo;
@@ -311,9 +333,9 @@ export class BonsaiPanel implements vscode.Disposable {
         case 'mergeEditor': await vscode.commands.executeCommand('git.openMergeEditor', vscode.Uri.joinPath(repo.rootUri, m.path)); return;
         // Opening the dialog changes nothing; starting the rebase from it is what lands in the activity log
         case 'interactiveRebase': await openInteractiveRebase(this.ctx.extensionUri, this.service()!, repo, await this.service()!.rebaseRange(m.hash),
-          run => this.logged({ title: 'Interactive rebase', subtitle: m.hash.slice(0, 7) }, run)); break;
+          run => this.logged({ title: 'Interactive rebase', subtitle: m.hash.slice(0, 7) }, run, repo)); break;
         case 'interactiveRebaseOnto': await openInteractiveRebase(this.ctx.extensionUri, this.service()!, repo, await this.service()!.rebaseRangeOnto(m.ref),
-          run => this.logged({ title: 'Interactive rebase', subtitle: m.ref }, run)); break;
+          run => this.logged({ title: 'Interactive rebase', subtitle: m.ref }, run, repo)); break;
         case 'compareLocal': await this.compareLocal(repo, m.hash); return;
         case 'copyCommitInfo': await vscode.env.clipboard.writeText(await this.service()!.commitInfo(m.hash)); return;
         // Every other type acts on the repository: messages.ts. The type checker leaves exactly those here.
@@ -332,6 +354,8 @@ export class BonsaiPanel implements vscode.Disposable {
       const rec = currentAction.getStore();
       if (rec) rec.error = String((e as Error).message ?? e);
       vscode.window.showErrorMessage(`Bonsai: ${(e as Error).message ?? e}`);
+      // The view waits for the answer of a question that only reads (details, the inputs of the merge dialog …): it is told
+      if ((READ_ONLY_TYPES as readonly string[]).includes(m.type)) this.post({ type: 'error', message: String((e as Error).message ?? e) });
     }
     // No waiting: what the action changed is known by now. The reading commands are not part of the action.
     void currentAction.run(undefined, () => this.refresh());
@@ -373,8 +397,15 @@ export class BonsaiPanel implements vscode.Disposable {
     return Promise.resolve(vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, fn));
   }
 
-  private post(msg: ToWebview) {
-    this.panel.webview.postMessage(msg);
+  /**
+   * Sends to the view. Answers carry the repository they are about (`root`, see `RepoStamp`): by default the one that was
+   * shown when the message being handled arrived, else the one shown now.
+   */
+  private post(msg: ToWebview, repo = messageRepo.getStore() ?? this.repo) {
+    if (msg.type === 'repos' || msg.type === 'activity' || msg.type === 'look') { this.panel.webview.postMessage(msg); return; }
+    // The view drops a question about another repository, and the flow would wait for its answer: cancelled instead
+    if (msg.type === 'ask' && repo && !sameRepo(repo, this.repo)) { this.prompts.cancel(); return; }
+    this.panel.webview.postMessage({ ...msg, root: repo?.rootUri.fsPath });
   }
 
   // ---------- HTML ----------

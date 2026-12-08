@@ -10,8 +10,16 @@
    * Rendering, positioning and sending stay in main.js.
    */
 
-  /** "origin/feat/x" -> "feat/x": the local branch Git creates (DWIM) when a remote branch is checked out. */
-  const localBranchName = name => name.slice(name.indexOf('/') + 1);
+  /**
+   * "origin/feat/x" -> "feat/x": the local branch Git creates (DWIM) when a remote branch is checked out. A remote's name
+   * may hold a slash ("up/stream"), so the known `remotes` decide where it ends; the longest one that fits wins.
+   * @param {string} name
+   * @param {string[]} [remotes]
+   */
+  const localBranchName = (name, remotes = []) => {
+    const remote = remotes.filter(r => name.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+    return name.slice(remote !== undefined ? remote.length + 1 : name.indexOf('/') + 1);
+  };
 
   /**
    * @param {(key: string, ...args: any[]) => string} t translation function of the webview
@@ -20,8 +28,8 @@
     const send = (label, msg) => ({ label, msg });
 
     /** Stash (sidebar and graph row). */
-    function stash({ index, name }) {
-      const act = action => ({ type: 'stashAction', action, index, name });
+    function stash({ index, name, hash }) {
+      const act = action => ({ type: 'stashAction', action, index, name, hash });
       return [
         send(t('apply'), act('apply')),
         send(t('rename'), act('rename')),
@@ -34,9 +42,9 @@
     const mergeEntry = (ref, currentBranch) =>
       currentBranch ? [send(t('mergeInto', currentBranch), { type: 'merge', ref })] : [];
 
-    /** Ref in the sidebar. `index` is only needed for stashes; `currentBranch` enables "Merge into" and "Rebase onto"; `upstream`, `ahead`, `behind` and `gone` come from a local branch's RefInfo. */
-    function ref({ kind, name, hash, index, currentBranch, upstream, ahead, behind, gone }) {
-      if (kind === 'stash') return stash({ index, name });
+    /** Ref in the sidebar. `index` is only needed for stashes; `currentBranch` enables "Merge into" and "Rebase onto"; `upstream`, `ahead`, `behind` and `gone` come from a local branch's RefInfo; `remotes` are the names of the remotes. */
+    function ref({ kind, name, hash, index, currentBranch, upstream, ahead, behind, gone, remotes }) {
+      if (kind === 'stash') return stash({ index, name, hash });
       const other = (kind === 'head' || kind === 'remote') && name !== currentBranch && currentBranch;
       const merge = other ? [
         ...mergeEntry(name, currentBranch),
@@ -58,7 +66,7 @@
       const type = { remote: 'deleteRemoteBranch', tag: 'deleteTag', head: name !== currentBranch ? 'deleteBranch' : '' }[kind];
       const del = type ? [send(t('deleteEntry'), { type, name })] : [];
       return [
-        send(t('checkout'), { type: 'checkout', ref: kind === 'remote' ? localBranchName(name) : name }),
+        send(t('checkout'), { type: 'checkout', ref: kind === 'remote' ? localBranchName(name, remotes) : name }),
         send(t('createBranchHere'), { type: 'createBranchAt', hash }),
         send(t('createTagHere'), { type: 'createTagAt', hash }),
         ...group(sync),
@@ -181,7 +189,7 @@
       return [
         { head: t('recentStashes') },
         ...(recent.length
-          ? recent.map(s => send(label(s), { type: 'stashAction', action: 'apply', index: s.index, name: s.name }))
+          ? recent.map(s => send(label(s), { type: 'stashAction', action: 'apply', index: s.index, name: s.name, hash: s.hash }))
           : [{ head: t('noStashes') }]),
         null,
         send(t('saveSnapshot'), { type: 'action', action: 'snapshot' }),
@@ -204,13 +212,14 @@
    * branch give nothing: a detached HEAD is only entered on purpose, through the context menu.
    * @param {{ kind: string, name: string }[]} refs what points at the commit
    * @param {string | undefined} currentBranch
+   * @param {string[]} [remotes] the names of the remotes
    * @returns {string[]} what to check out
    */
-  function checkoutTargets(refs, currentBranch) {
+  function checkoutTargets(refs, currentBranch, remotes) {
     const local = refs.filter(r => r.kind === 'head').map(r => r.name);
     const remote = refs
       .filter(r => r.kind === 'remote' && !r.name.endsWith('/HEAD'))
-      .map(r => localBranchName(r.name))
+      .map(r => localBranchName(r.name, remotes))
       .filter(n => !local.includes(n));
     return [...local, ...remote].filter(n => n !== currentBranch);
   }

@@ -9,7 +9,7 @@ A full Git client in a VS Code tab. See your whole history as a graph, stage sin
 1. Open a folder that contains a Git repository.
 2. Click **Bonsai** in the status bar at the bottom left. The button at the top of the Source Control view and the command **Bonsai: Open Bonsai** do the same.
 
-With several repositories in the workspace, Bonsai starts with the one of the file you have open, else the one of the first folder. The dropdown at the top left switches between them.
+With several repositories in the workspace, Bonsai starts with the one of the file you have open, else the one of the first folder. The dropdown at the top left switches between them; until you use it, Bonsai follows the repository you select in the Source Control view. A switch closes the open windows and questions of the old repository, and each repository keeps its own draft of the commit message.
 
 ## What you can do
 
@@ -37,7 +37,7 @@ Before you start a merge, cherry-pick or revert, Bonsai does a dry run and names
 
 ### Rewrite history
 
-- **Interactive rebase:** pick, reword, squash, fix up, drop or reorder commits in a dialog. Git never opens an editor.
+- **Interactive rebase:** pick, reword, squash, fix up, drop or reorder commits in a dialog. Git never opens an editor. If a hook refuses a new message, the rebase waits: **Resolve** puts the message into the commit box for Amend, and **Continue** goes on.
 - **Rebase, merge, cherry-pick, revert and reset** from the context menu of a commit or branch.
 - **Double-click a commit** that has a branch on it to check that branch out.
 - **Check out with local changes:** Bonsai asks first: leave them as they are, stash and reapply them, or discard them. It says beforehand whether Git would refuse or the changes would conflict.

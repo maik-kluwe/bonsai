@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import type { FetchOptions, Repository } from '../git';
-import { handleRepoMessage, isRepoMessage, READ_ONLY_TYPES } from '../messages';
+import { handleRepoMessage, isRepoMessage, READ_ONLY_TYPES, UNBOUND_TYPES } from '../messages';
+import { sameRoot } from '../paths';
 import { readLocalDiff, readSnapshot } from '../readSnapshot';
 import { Prompts } from '../prompts';
 import type { ToHost, ToWebview } from '../protocol';
@@ -52,12 +53,21 @@ export class Scenario {
   }
 
   /** A message of the view. An answer goes straight to the question that waits, so that `settle` sees what follows. */
-  private post(m: ToHost): void {
+  private post(stamped: ToHost): void {
+    // The view names the repository it shows (`root`); as the panel, drop what was meant for another one, then read the
+    // message without the stamp
+    if (stamped.root !== undefined && !UNBOUND_TYPES.includes(stamped.type) && !sameRoot(stamped.root, this.h.t.dir)) return;
+    const { root: _stamp, ...rest } = stamped;
+    const m = (stamped.type === 'selectRepo' ? stamped : rest) as ToHost;
     if (m.type === 'answer') this.prompts.answer(m.id, m.value);
     else this.pending.push(this.receive(m));
   }
 
-  private send(m: ToWebview) { this.h.posted.push(m); this.page.send(m); }
+  /** An answer goes out stamped with its repository, as the panel does (`RepoStamp`); `posted` keeps it as the handlers made it. */
+  private send(m: ToWebview) {
+    this.h.posted.push(m);
+    this.page.send(m.type === 'repos' || m.type === 'activity' || m.type === 'look' ? m : { ...m, root: this.h.t.dir });
+  }
 
   private async snapshot() { this.send(await readSnapshot(this.h.svc, this.h.repo as unknown as Repository, this.limit)); }
 
@@ -98,6 +108,8 @@ export class Scenario {
     } catch (e) {
       if (rec) rec.error ??= String((e as Error).message ?? e);
       this.h.ui.errors.push(String((e as Error).message ?? e));
+      // As the panel: the view waits for the answer of a question that only reads
+      if ((READ_ONLY_TYPES as readonly string[]).includes(m.type)) this.send({ type: 'error', message: String((e as Error).message ?? e) });
     }
   }
 

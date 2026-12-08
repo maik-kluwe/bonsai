@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import * as path from 'path';
-import { isInside, preferredRepo, repoRelative, sameRepo } from '../paths';
+import { isInside, preferredRepo, repoRelative, sameRepo, sameRoot } from '../paths';
 
 describe('repoRelative', () => {
   test('Windows and POSIX: "/" as separator, umlauts and spaces stay, case of drive and folders does not matter', () => {
@@ -62,5 +62,13 @@ describe('sameRepo', () => {
     assert.equal(sameRepo(handle('/r/a'), handle('/r/b')), false);
     assert.equal(sameRepo(undefined, undefined), false);
     assert.equal(sameRepo(handle('/r/a'), undefined), false);
+  });
+
+  test('a root in another spelling is the same repository: a trailing separator, the case only on Windows', () => {
+    assert.equal(sameRoot('c:\\Work\\repo', 'C:\\work\\repo\\', path.win32), true);
+    assert.equal(sameRoot('C:\\work\\repo', 'C:\\work\\other', path.win32), false);
+    assert.equal(sameRoot('/r/a/', '/r/a', path.posix), true);
+    assert.equal(sameRoot('/r/A', '/r/a', path.posix), false);
+    assert.equal(sameRoot(undefined, '/r/a', path.posix), false);
   });
 });

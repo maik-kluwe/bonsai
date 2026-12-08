@@ -1,3 +1,4 @@
+import { rmSync } from 'fs';
 import * as path from 'path';
 import { Status, type Change, type Repository } from '../git';
 import { GitService } from '../gitService';
@@ -45,6 +46,9 @@ export class ScriptedUi implements Ui {
     this.conflictFiles = files;
   }
   error(message: string) { this.errors.push(message); }
+  /** The hints shown with `info`. */
+  notes: string[] = [];
+  info(message: string) { this.notes.push(message); }
   /** The titles of the live outputs that were opened, and what was written to them. */
   liveTitles: string[] = [];
   liveText = '';
@@ -52,6 +56,15 @@ export class ScriptedUi implements Ui {
     this.liveTitles.push(title);
     this.liveText = '';
     return (text: string) => { this.liveText += text; };
+  }
+  /** Whether discarded untracked files go to the trash, whether that fails, and what went there. */
+  trashAnswer = true;
+  trashFails = false;
+  trashed: string[] = [];
+  trashes() { return this.trashAnswer; }
+  async trash(files: string[]) {
+    if (this.trashFails) throw new Error('no trash here');
+    for (const f of files) { rmSync(f, { recursive: true }); this.trashed.push(f); }
   }
   async saveFile(defaultPath: string) {
     this.asked.push(`save: ${defaultPath}`);
@@ -85,7 +98,8 @@ const UNMERGED = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
 export class FakeRepo {
   readonly rootUri: { fsPath: string };
   state = { HEAD: undefined as { name?: string; upstream?: unknown } | undefined, remotes: [] as { name: string; fetchUrl?: string }[],
-    indexChanges: [] as Change[], workingTreeChanges: [] as Change[], mergeChanges: [] as Change[], untrackedChanges: [] as Change[] };
+    indexChanges: [] as Change[], workingTreeChanges: [] as Change[], mergeChanges: [] as Change[], untrackedChanges: [] as Change[],
+    submodules: [] as { name: string; path: string; url: string }[] };
 
   constructor(private readonly t: TestRepo) {
     this.rootUri = { fsPath: t.dir };
@@ -104,7 +118,8 @@ export class FakeRepo {
     const s = this.state;
     s.indexChanges = []; s.workingTreeChanges = []; s.mergeChanges = []; s.untrackedChanges = [];
     const branch = this.t.tryGit('rev-parse', '--abbrev-ref', 'HEAD');
-    s.HEAD = { name: branch.code === 0 ? branch.out.trim() : undefined };
+    // A detached HEAD has no name, as in vscode.git (git says "HEAD")
+    s.HEAD = { name: branch.code === 0 && branch.out.trim() !== 'HEAD' ? branch.out.trim() : undefined };
     for (const line of this.t.git('status', '--porcelain').split('\n').filter(Boolean)) {
       const xy = line.slice(0, 2), rel = line.slice(3);
       if (xy === '??') s.untrackedChanges.push(this.change(rel, Status.UNTRACKED));
@@ -123,11 +138,20 @@ export class FakeRepo {
   async status() { this.refreshSync(); }
   async add(paths: string[]) { this.t.git('add', '--', ...paths); this.refreshSync(); }
   async revert(paths: string[]) { this.t.git('reset', '-q', '--', ...paths); this.refreshSync(); }
+  /**
+   * As the installed vscode.git runs it: untracked files to the trash (here: deleted), the other changes of the working
+   * tree to `git checkout -q -- <paths>`, without --literal-pathspecs; paths in neither list are left alone. Bonsai
+   * discards on its own (flows.ts, discardFiles); this is here so that nothing that calls it gets more than the real one.
+   */
   async clean(paths: string[]) {
+    const status = new Map([...this.state.workingTreeChanges, ...this.state.untrackedChanges].map(c => [c.uri.fsPath, c.status]));
+    const tracked: string[] = [];
     for (const p of paths) {
-      if (this.t.tryGit('ls-files', '--error-unmatch', '--', p).code === 0) this.t.git('checkout', '--', p);
-      else this.t.git('clean', '-fdq', '--', p);
+      const st = status.get(p);
+      if (st === Status.UNTRACKED) rmSync(p, { recursive: true });
+      else if (st !== undefined) tracked.push(path.relative(this.t.dir, p));
     }
+    if (tracked.length) this.t.git('checkout', '-q', '--', ...tracked);
     this.refreshSync();
   }
   async commit(message: string, opts?: { amend?: boolean }) {

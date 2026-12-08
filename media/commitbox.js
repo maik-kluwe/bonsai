@@ -15,26 +15,28 @@
   /**
    * Why a commit cannot happen right now, or null if it can. Host and webview ask the same question:
    * the webview disables the button, the host refuses the request.
-   *  - During a rebase the commit box is out of play: Continue creates the commit.
+   *  - During a rebase the commit box is out of play: Continue creates the commit. Except where Git refused a new
+   *    message: then the commit is there, and Amend is how the message gets in.
    *  - Without a subject line there is nothing to commit with.
    *  - During a merge, open conflicts block; once they are resolved the commit is allowed even if the index
    *    equals HEAD (everything resolved with "ours").
    *  - Otherwise something must be staged, unless amending.
-   * @param {{ message: string, amend: boolean, staged: number, merge?: { conflicts: number, kind?: string } }} s
+   * @param {{ message: string, amend: boolean, staged: number, merge?: { conflicts: number, kind?: string, rebase?: { refused?: boolean } } }} s
    * @returns {null | 'rebasing' | 'noMessage' | 'conflicts' | 'nothingStaged'}
    */
   function commitBlocker(s) {
-    if (s.merge?.kind === 'rebase') return 'rebasing';
+    const refused = s.merge?.kind === 'rebase' && !!s.merge.rebase?.refused;
+    if (s.merge?.kind === 'rebase' && !refused) return 'rebasing';
     if (!splitMessage(s.message).subject.trim()) return 'noMessage';
-    if (s.merge) return s.merge.conflicts > 0 ? 'conflicts' : null;
+    if (s.merge && !refused) return s.merge.conflicts > 0 ? 'conflicts' : null;
     if (!s.amend && s.staged === 0) return 'nothingStaged';
     return null;
   }
 
   /**
    * Pre-fills the message box with MERGE_MSG, once per merge, and takes it back when the merge ends
-   * unless the user edited it. Knows nothing about the DOM: update() is told what is in the fields and
-   * returns what to do with them.
+   * unless the user edited it. A rebase that waits on a refused message counts as well, once per step.
+   * Knows nothing about the DOM: update() is told what is in the fields and returns what to do with them.
    */
   function createPrefill() {
     let forHash = '';
@@ -42,7 +44,7 @@
     const textOf = (subject, body) => (subject + '\n' + body).trim();
     return {
       /**
-       * @param {{ hash: string, message: string } | undefined} merge the running merge, if any
+       * @param {{ hash: string, message: string, rebase?: { step: number, refused?: boolean } } | undefined} merge the running merge, if any
        * @param {{ subject: string, body: string }} fields current content of the message box
        * @returns {{ subject: string, body: string } | null} new field content, or null to leave them alone
        */
@@ -52,8 +54,10 @@
           forHash = text = '';
           return clear ? { subject: '', body: '' } : null;
         }
-        if (forHash === merge.hash) return null;
-        forHash = merge.hash;
+        // a refused message has no commit of its own to name it
+        const key = merge.rebase?.refused ? `refused:${merge.rebase.step}` : merge.hash;
+        if (forHash === key) return null;
+        forHash = key;
         text = '';
         if (fields.subject || fields.body || !merge.message) return null;
         const filled = splitMessage(merge.message);

@@ -56,9 +56,15 @@ export function remoteMessages(output: string): string {
 export const createdRemoteBranch = (output: string, remoteBranch: string): boolean =>
   output.split(/\r?\n/).some(l => l.startsWith(' * ') && l.endsWith(` -> ${remoteBranch}`));
 
-/** Git could not sign in by itself. VS Code's Git extension can ask the user; a rejected push it could not do better. */
+/**
+ * Git could not sign in by itself. VS Code's Git extension can ask the user; a rejected push it could not do better.
+ * Only Git's and SSH's own wording counts ("Permission denied (publickey)"), not what a hook prints. Sign-in comes
+ * before the pre-push hook (the hook gets the server's refs), so "failed to push some refs" means Git got past it:
+ * the hook or the server refused, and pushing again through the extension would only run the hook a second time.
+ */
 export const isAuthFailure = (message: string): boolean =>
-  /could not read (Username|Password)|terminal prompts disabled|Authentication failed|Permission denied|Host key verification failed|Could not read from remote repository/i.test(message);
+  !/failed to push some refs/.test(message) &&
+  /could not read (Username|Password)|terminal prompts disabled|Authentication failed|Permission denied( \(|, please try again)|Host key verification failed|Could not read from remote repository/i.test(message);
 
 /**
  * Why a call into the Git extension failed. Its errors always read "Failed to execute git" and keep what Git printed in

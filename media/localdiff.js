@@ -65,8 +65,8 @@
       get shown() { return shown; },
       load,
 
-      /** The view was emptied: whatever arrives next has to be drawn, even if it equals the last diff. */
-      forget() { shown = null; },
+      /** The view was emptied: whatever arrives next has to be drawn, even if it equals the last diff; ticked sides start over. */
+      forget() { shown = null; pick = { path: '', theirs: true, ours: true }; },
 
       /**
        * The host sent a diff. Returns null when it is not wanted (made with another context than the toolbar asks for now, or

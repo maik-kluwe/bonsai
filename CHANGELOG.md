@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.0 - 2026-12-07
+
+### Changed
+- Each repository keeps its own draft of the commit message. Switching the repository closes the windows and questions of the old one, so nothing meant for it can act on the new one.
+
+### Fixed
+- Apply, Delete and Rename act on the stash you chose, even when another stash was added since the list was drawn. Checking out with "Stash and reapply" brings back its own stash.
+- A snapshot without local changes saves nothing and no longer applies an older stash.
+- If a hook refuses a new message during an interactive rebase, the rebase stays visible in the banner: Resolve puts the refused message into the commit box for Amend, and Continue asks before it goes on without it.
+- The interactive rebase does not rewrite commits made after its window opened, and while a rebase is running, a new rebase or pull is refused with a message.
+- An edited squash message takes in the messages of commits squashed into it later, and the rebase window keeps your choices when its tab is hidden or moved.
+- File names such as `[ab].txt` are taken literally: discarding, diffing or choosing a side no longer touches `a.txt` or `b.txt`.
+- Staging, unstaging and discarding hunks or lines keeps the bytes of files that are not UTF-8, and works with `diff.noprefix`, an external diff tool or a textconv driver set.
+- A pull that merges with "Stash and reapply" and stops on conflicts gives staged files back as staged after the commit or Abort.
+- A `pre-push` hook that refuses the push runs once, not twice. Deleting a remote branch or pushing a tag never waits for a password prompt, and Git's messages stay in English, so a failed sign-in is still recognised.
+- The graph updates when a remote is added or moves to another service.
+- Shift+Enter in the filter finds a match without a selection, and Enter in Local Changes switches to the commit list.
+- The merge window takes the focus and can be closed while it loads; a failed read no longer leaves the details pane or the window waiting.
+- The error line can be closed, and Escape closes one window at a time.
+- A double-click on a branch of a remote named with a slash (`up/stream`) checks it out.
+- With a detached HEAD the push window offers the first branch, as Fork does, and Push works for it.
+- A diff is loaded once per click or arrow key, and the details follow the diff options set in Local Changes.
+
 ## 0.6.0 - 2026-11-25
 
 ### Added

@@ -63,9 +63,10 @@
       get isOpen() { return data !== null; },
       get canPush() { return !!branch && list().length > 0; },
 
+      /** Opens for `current`; without one (a detached HEAD) for the first branch, as Fork does. */
       open(/** @type {string | undefined} */ current, /** @type {{ refs: any[], remotes?: string[] }} */ snapshot) {
         data = snapshot;
-        branch = current ?? '';
+        branch = current ?? snapshot.refs.find(r => r.kind === 'head')?.name ?? '';
         target = 0;
         track = true;
         tags = false;

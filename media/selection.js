@@ -85,6 +85,14 @@
         return show(path, which === 'staged', files) ? { path, staged: which === 'staged' } : null;
       },
 
+      /** Nothing selected and no diff file (another repository is shown). */
+      clear() {
+        marked.unstaged.clear();
+        marked.staged.clear();
+        anchor = null;
+        target = null;
+      },
+
       /** Remove selections of files that are no longer in the lists. */
       prune(files) {
         for (const which of ['unstaged', 'staged']) {

@@ -74,6 +74,19 @@ describe('contract with the scripts of the main view', () => {
     assert.match(read('../../src/panel.ts'), /case 'refresh': this\.logCache = undefined; this\.lastSig = undefined; await this\.repo\?\.status\(\); this\.refresh\(\); return;/);
   });
 
+  test('both sides name the repository: the view stamps every message in one place, and drops answers about another one first', () => {
+    assert.equal(mainJs.match(/acquireVsCodeApi\(\)/g)?.length, 1, 'one handle to the host');
+    assert.match(mainJs, /postMessage: \([^)]*\) => vscodeApi\.postMessage\(shownRoot === undefined \? m : \{ root: shownRoot, \.\.\.m \}\)/);
+    const handler = mainJs.slice(mainJs.indexOf("window.addEventListener('message'"));
+    assert.ok(handler.indexOf('!sameRoot(m.root, shownRoot)') < handler.indexOf('switch (m.type)'), 'the check comes before any case');
+    for (const media of MAIN_SCRIPTS.filter(f => f !== 'main.js')) {
+      assert.doesNotMatch(read(`../../media/${media}`), /acquireVsCodeApi/, `${media} posts through main.js`);
+    }
+    const panel = read('../../src/panel.ts');
+    assert.match(panel, /this\.panel\.webview\.postMessage\(\{ \.\.\.msg, root: repo\?\.rootUri\.fsPath \}\)/, 'the panel stamps its answers');
+    assert.equal(panel.match(/webview\.postMessage\(/g)?.length, 2, 'all of them go through post()');
+  });
+
   test('every message the scripts of the main view send is part of ToHost', () => {
     const sent = unique(MAIN_SCRIPTS.flatMap(f => {
       const src = read(`../../media/${f}`);

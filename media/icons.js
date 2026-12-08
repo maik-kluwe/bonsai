@@ -1,7 +1,7 @@
-// The icons of the view as inline SVG in one stroke style; fonts have no usable glyphs for them, and the content security
-// policy allows no images from data: URLs. Runs in the webview (window.BonsaiIcons) and in the tests.
+// The icons of the view as inline SVG in one stroke style; fonts have no usable glyphs for them. Runs in the webview
+// (window.BonsaiIcons) and in the tests.
 (function (root) {
-  /** Icons as SVG in a uniform stroke style; fonts have no usable glyphs for them. */
+  /** An icon in the uniform stroke style. */
   const svg = (/** @type {string} */ inner) =>
     `<svg class="ic" viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
   /** A logo as one filled path, in the colour of the text around it. */

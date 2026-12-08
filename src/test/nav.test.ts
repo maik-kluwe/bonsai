@@ -219,6 +219,19 @@ describe('nav: loading more commits', () => {
     assert.equal(sent.length, 2);
   });
 
+  test('another repository forgets the old one: its commits, the selection, and the wait for more', () => {
+    const { nav, sent } = setup();
+    nav.receive(packet([commit('a'), commit('b')], { more: true }));
+    nav.select(1);
+    nav.loadMoreIfNeeded(port(24 * 1000 - 500));
+    nav.forget();
+    assert.deepEqual([nav.data.commits, nav.selected, nav.indexOf('a')], [[], -1, undefined]);
+    nav.receive(packet([commit('b')], { more: true })); // a commit both repositories have stays unselected
+    assert.equal(nav.selected, -1);
+    nav.loadMoreIfNeeded(port(24 * 1000 - 500));
+    assert.equal(sent.length, 2);
+  });
+
   test('while a filter is active the whole history is fetched, wherever the list is scrolled to', () => {
     const { nav, sent } = setup();
     nav.receive(packet([commit('a')], { more: true }));

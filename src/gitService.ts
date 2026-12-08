@@ -15,6 +15,7 @@ import {
 import type { Repository } from './git';
 import { LABEL_BASE, LABEL_OURS, LABEL_THEIRS, parseMergeFile, type ParsedMerge } from './merge';
 import { isInside } from './paths';
+import { t } from './i18n';
 
 // The plan of an interactive rebase is shared with the dialog (media/rebaseplan.js)
 const { build: buildRebasePlan } = require('../media/rebaseplan.js') as {
@@ -65,8 +66,11 @@ export interface FileChange {
 
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
-/** Result of an operation that may stop on conflicts; `output` is what Git printed (stdout, then stderr). */
-export type Outcome = { conflicted: false } | { conflicted: true; output: string };
+/**
+ * Result of an operation that may stop on conflicts; `output` is what Git printed (stdout, then stderr). `stopped` is
+ * set when a rebase paused without a conflict, because a command of its todo list failed: what Git printed then.
+ */
+export type Outcome = { conflicted: false; stopped?: string } | { conflicted: true; output: string };
 
 /** What a checkout would meet; see `checkoutPreview`. */
 export interface CheckoutPreview {
@@ -96,10 +100,20 @@ export const gitOutput = (e: unknown): string => {
   return [stdout, stderr].map(s => (s ?? '').trim()).filter(Boolean).join('\n') || String((e as Error)?.message ?? e);
 };
 
-/** Marker ref that Git leaves while each operation waits for conflicts to be resolved. */
+/** Marker ref that Git leaves while each operation waits for conflicts to be resolved. A rebase is known by its directory. */
 const MARKERS: [StateKind, string][] = [
-  ['merge', 'MERGE_HEAD'], ['cherryPick', 'CHERRY_PICK_HEAD'], ['revert', 'REVERT_HEAD'], ['rebase', 'REBASE_HEAD'],
+  ['merge', 'MERGE_HEAD'], ['cherryPick', 'CHERRY_PICK_HEAD'], ['revert', 'REVERT_HEAD'],
 ];
+
+/** What `.git/bonsai-rebase/staged.json` holds: the files staged before an autostash, which operation noted them, and HEAD then. */
+interface StagedNote {
+  op: 'merge' | 'rebase';
+  head: string;
+  entries: StagedEntry[];
+}
+
+/** The step of the todo list that sets a new message (media/rebaseplan.js), as Git notes it in rebase-merge/done. */
+const AMEND_STEP = /^(?:exec|x) git commit --amend --allow-empty -F "(.+)"$/;
 
 /** A commit in the range of an interactive rebase. */
 export interface RebaseCommit {
@@ -107,6 +121,16 @@ export interface RebaseCommit {
   subject: string;
   /** Full message, subject and body. */
   message: string;
+}
+
+/** The commits an interactive rebase would replay, and where they were read; see `GitService.rebaseRange`. */
+export interface RebaseRange {
+  base: string;
+  /** Full name of the branch that was checked out, `HEAD` when detached. */
+  branch: string;
+  commits: RebaseCommit[];
+  onBranch: boolean;
+  merges: boolean;
 }
 
 /** A commit with the action chosen for it (media/rebaseplan.js). */
@@ -121,6 +145,11 @@ export interface RebaseProgress {
   branch: string;
   step: number;
   total: number;
+  /**
+   * The rebase waits because Git refused the new message of a reword or squash (Bonsai's own `exec git commit --amend`
+   * failed, a commit-msg hook for instance). The refused message is then `MergeState.message`.
+   */
+  refused?: boolean;
 }
 
 /** Merge, cherry-pick, revert or rebase in progress (its marker ref is present). */
@@ -172,6 +201,32 @@ export interface CommitDetails extends CommitInfo {
 /** git's -U<n> for a number of context lines; nothing (git's default of 3) when the number is not a whole count. */
 const unifiedArg = (context?: number): string[] => (context !== undefined && Number.isInteger(context) && context >= 0 ? [`-U${context}`] : []);
 
+/**
+ * `git diff` of one local change. File names are taken literally ("[ab].txt" is no pattern), and no external diff runs.
+ * A patch also gets fixed prefixes (`diff.noprefix` would make `git apply` strip the first directory) and no textconv.
+ */
+const localDiffArgs = (rel: string, staged: boolean, untracked: boolean, context: number | undefined, patch: boolean): string[] => [
+  '--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', ...unifiedArg(context),
+  ...(patch ? ['--no-textconv', '--src-prefix=a/', '--dst-prefix=b/'] : []),
+  ...(untracked ? ['--no-index', '--', '/dev/null', rel] : [...(staged ? ['--cached'] : []), '--', rel]),
+];
+
+/** Paths in groups short enough for one command line (Windows allows about 32,000 characters). */
+function pathChunks(rels: string[]): string[][] {
+  const parts: string[][] = [];
+  let part: string[] = [], length = 0;
+  for (const rel of rels) {
+    if (part.length && length + rel.length > 20_000) { parts.push(part); part = []; length = 0; }
+    part.push(rel);
+    length += rel.length + 3;
+  }
+  if (part.length) parts.push(part);
+  return parts;
+}
+
+/** A stash for `git stash apply`: an index counts from the newest, a hash names one stash for good. */
+const stashRef = (stash: number | string) => (typeof stash === 'number' ? `stash@{${stash}}` : stash);
+
 export class GitService {
   private readonly git: GitRunner;
 
@@ -185,7 +240,7 @@ export class GitService {
   }
 
   /** See GitRunner.run. */
-  run(args: string[], stdin?: string, okCodes: number[] = [], env?: NodeJS.ProcessEnv): Promise<string> {
+  run(args: string[], stdin?: string | Buffer, okCodes: number[] = [], env?: NodeJS.ProcessEnv): Promise<string> {
     return this.git.run(args, stdin, okCodes, env);
   }
 
@@ -196,8 +251,17 @@ export class GitService {
    * @returns what Git printed
    */
   async push(o: PushOptions, onOutput?: (chunk: string) => void): Promise<string> {
+    return this.pushCli(pushArgs(o), onOutput);
+  }
+
+  /**
+   * `git push` without a prompt and with English messages, as vscode.git runs Git: `isAuthFailure` reads Git's words.
+   * Hooks see the same locale.
+   */
+  private async pushCli(args: string[], onOutput?: (chunk: string) => void): Promise<string> {
     try {
-      const { stdout, stderr } = await this.git.runOutput(pushArgs(o), undefined, [], { GIT_TERMINAL_PROMPT: '0' }, onOutput);
+      const env = { GIT_TERMINAL_PROMPT: '0', LANGUAGE: 'en', LC_ALL: 'en_US.UTF-8', LANG: 'en_US.UTF-8' };
+      const { stdout, stderr } = await this.git.runOutput(args, undefined, [], env, onOutput);
       return stderr + stdout;
     } catch (e) {
       // A hook that refuses says why on stdout; Git's own line ("failed to push some refs") is all that is on stderr then
@@ -218,20 +282,26 @@ export class GitService {
     }
   }
 
-  /** Diff of a local change: staged = HEAD ↔ index, otherwise index ↔ working copy. */
+  /** Diff of a local change as the view shows it: staged = HEAD ↔ index, otherwise index ↔ working copy. */
   diffLocal(path: string, staged: boolean, untracked: boolean, context?: number): Promise<string> {
-    const unified = unifiedArg(context);
-    if (untracked) return this.run(['diff', '--no-color', '--no-index', ...unified, '--', '/dev/null', path], undefined, [1]);
-    return this.run(['diff', '--no-color', '--no-ext-diff', ...unified, ...(staged ? ['--cached'] : []), '--', path]);
+    return this.run(localDiffArgs(path, staged, untracked, context, false), undefined, untracked ? [1] : []);
+  }
+
+  /**
+   * The same diff as a patch for `apply`: raw bytes, so that a file in Latin-1 or CP1252 goes back as it is, Git's own
+   * prefixes whatever `diff.noprefix` says, and the real content rather than what a textconv driver makes of it.
+   */
+  diffPatch(path: string, staged: boolean, untracked: boolean, context?: number): Promise<Buffer> {
+    return this.git.runBytes(localDiffArgs(path, staged, untracked, context, true), untracked ? [1] : []);
   }
 
   /** Diff of a file between two refs (commit, stash, empty tree). */
   diffRefs(base: string, target: string, path: string, oldPath?: string, context?: number, ignoreSpace?: boolean): Promise<string> {
-    return this.run(['diff', '--no-color', '--no-ext-diff', '-M', ...unifiedArg(context), ...(ignoreSpace ? ['-w'] : []), base, target, '--', ...(oldPath ? [oldPath] : []), path]);
+    return this.run(['--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', '-M', ...unifiedArg(context), ...(ignoreSpace ? ['-w'] : []), base, target, '--', ...(oldPath ? [oldPath] : []), path]);
   }
 
-  /** Apply a patch to the index (cached) or the working copy, optionally in reverse. */
-  async apply(patch: string, opts: { cached: boolean; reverse: boolean; recount?: boolean }): Promise<void> {
+  /** Apply a patch to the index (cached) or the working copy, optionally in reverse. A Buffer goes to Git byte for byte. */
+  async apply(patch: string | Buffer, opts: { cached: boolean; reverse: boolean; recount?: boolean }): Promise<void> {
     await this.run(['apply', ...(opts.cached ? ['--cached'] : []), ...(opts.reverse ? ['-R'] : []), ...(opts.recount ? ['--recount'] : []), '--unidiff-zero', '-'], patch);
   }
 
@@ -309,17 +379,34 @@ export class GitService {
     }
   }
 
-  /**
-   * Applies a stash and keeps it. Conflicts are a result, not an error: Git leaves the files unmerged without any
-   * marker, which Bonsai shows as the generic 'conflicts' state.
-   */
-  applyStash(index: number): Promise<Outcome> {
-    return this.attempt(['stash', 'apply', `stash@{${index}}`]);
+  /** Hash and message of every stash, newest first: the position in this list is the index. */
+  async stashes(): Promise<{ hash: string; name: string }[]> {
+    const out = await this.run(['stash', 'list', `--format=%H${US}%gs`]);
+    return out.split('\n').filter(Boolean).map(line => { const [hash, name] = line.split(US); return { hash, name }; });
   }
 
-  /** Apply a stash and restore the index (staged stays staged). */
-  async applyStashWithIndex(index: number): Promise<void> {
-    await this.run(['stash', 'apply', '--index', `stash@{${index}}`]);
+  /** The current index of the stash with this hash; undefined when it is gone. Positions shift with every new stash. */
+  async stashIndex(hash: string): Promise<number | undefined> {
+    const i = (await this.stashes()).findIndex(s => s.hash === hash);
+    return i < 0 ? undefined : i;
+  }
+
+  /** The newest stash's hash, empty without stashes. */
+  async stashTop(): Promise<string> {
+    return (await this.run(['rev-parse', '-q', '--verify', 'refs/stash'], undefined, [1])).trim();
+  }
+
+  /**
+   * Applies a stash (index or hash) and keeps it. Conflicts are a result, not an error: Git leaves the files unmerged
+   * without any marker, which Bonsai shows as the generic 'conflicts' state.
+   */
+  applyStash(stash: number | string): Promise<Outcome> {
+    return this.attempt(['stash', 'apply', stashRef(stash)]);
+  }
+
+  /** Apply a stash (index or hash) and restore the index (staged stays staged). */
+  async applyStashWithIndex(stash: number | string): Promise<void> {
+    await this.run(['stash', 'apply', '--index', stashRef(stash)]);
   }
 
   /** Conflicting paths a merge/cherry-pick/revert on HEAD would produce; empty = clean. Touches neither index nor working tree. */
@@ -403,28 +490,30 @@ export class GitService {
     return [];
   }
 
-  /** Puts the tracked local changes away; false when Git found nothing to save. */
-  async stashForSwitch(message: string): Promise<boolean> {
-    const top = async () => (await this.run(['rev-parse', '-q', '--verify', 'refs/stash'], undefined, [1])).trim();
-    const before = await top();
+  /** Puts the tracked local changes away; returns the new stash's hash, undefined when Git found nothing to save. */
+  async stashForSwitch(message: string): Promise<string | undefined> {
+    const before = await this.stashTop();
     await this.run(['stash', 'push', '-q', '-m', message]);
-    return (await top()) !== before;
+    const after = await this.stashTop();
+    return after && after !== before ? after : undefined;
   }
 
   /**
-   * Brings the newest stash back and drops it: staged files are staged again where Git can, otherwise everything comes
-   * back unstaged. After conflicts the stash is kept, as the way back.
+   * Brings the stash `hash` back and drops it: staged files are staged again where Git can, otherwise everything comes
+   * back unstaged. After conflicts the stash is kept, as the way back. The hash, not stash@{0}: another stash may have
+   * been pushed in the meantime.
    */
-  async reapplyStash(): Promise<Outcome> {
+  async reapplyStash(hash: string): Promise<Outcome> {
     let outcome: Outcome;
     try {
-      outcome = await this.attempt(['stash', 'apply', '--index', 'stash@{0}']);
+      outcome = await this.attempt(['stash', 'apply', '--index', hash]);
     } catch {
       // The staged part does not apply there, and Git then does nothing at all (its message depends on the language, so
       // it is not read): without it, the changes are merged
-      outcome = await this.attempt(['stash', 'apply', 'stash@{0}']);
+      outcome = await this.attempt(['stash', 'apply', hash]);
     }
-    if (!outcome.conflicted) await this.run(['stash', 'drop', '-q', 'stash@{0}']);
+    const index = outcome.conflicted ? undefined : await this.stashIndex(hash);
+    if (index !== undefined) await this.run(['stash', 'drop', '-q', `stash@{${index}}`]);
     return outcome;
   }
 
@@ -447,9 +536,10 @@ export class GitService {
   async integrate(upstream: string, o: { rebase: boolean; autostash: boolean }): Promise<Outcome> {
     if (!(await this.behind(upstream))) return { conflicted: false };
     if (o.rebase) return this.rebase(upstream, o);
+    await this.refuseWhileRebasing();
     await this.clearPlan();
-    if (o.autostash) await this.rememberStaged();
-    return this.clearPlanWhenDone(await this.attemptOrClear(['merge', '--no-edit', ...(o.autostash ? ['--autostash'] : []), upstream]));
+    if (o.autostash) await this.rememberStaged('merge');
+    return this.clearPlanWhenDone(await this.attemptOrClear(['merge', '--no-edit', ...(o.autostash ? ['--autostash'] : []), upstream]), 'merge');
   }
 
   private async hasUnmerged(): Promise<boolean> {
@@ -470,6 +560,8 @@ export class GitService {
       return { conflicted: false };
     } catch (e) {
       if (await this.hasUnmerged()) return { conflicted: true, output: gitOutput(e) };
+      // An `exec` of the todo list failed (a hook refused a new message): the rebase waits, as after a conflict
+      if (args.includes('rebase') && await this.rebaseProgress(await this.gitDir())) return { conflicted: false, stopped: gitOutput(e) };
       throw e;
     }
   }
@@ -493,24 +585,46 @@ export class GitService {
 
   /** Replays the current branch on top of `onto`. Stops with conflicts as a result; the rebase stays open (REBASE_HEAD). */
   async rebase(onto: string, o: { autostash: boolean }): Promise<Outcome> {
+    await this.refuseWhileRebasing();
     await this.clearPlan();
-    if (o.autostash) await this.rememberStaged();
-    return this.clearPlanWhenDone(await this.attemptOrClear(rebaseArgs(onto, o)));
+    if (o.autostash) await this.rememberStaged('rebase');
+    return this.clearPlanWhenDone(await this.attemptOrClear(rebaseArgs(onto, o)), 'rebase');
   }
 
   /** Continues a stopped rebase with the message Git proposes (no editor); may stop again at the next conflict. */
   async rebaseContinue(): Promise<Outcome> {
-    return this.clearPlanWhenDone(await this.attempt(['-c', 'core.editor=true', 'rebase', '--continue']));
+    return this.clearPlanWhenDone(await this.attempt(['-c', 'core.editor=true', 'rebase', '--continue']), 'rebase', this.notedAt('ORIG_HEAD'));
+  }
+
+  /**
+   * While the rebase waits on a refused message (`RebaseProgress.refused`): whether HEAD still carries the message of
+   * the commit it was picked from, so that Continue would leave the new message out.
+   */
+  async refusedMessagePending(): Promise<boolean> {
+    const done = await fs.readFile(path.join(await this.gitDir(), 'rebase-merge', 'done'), 'utf8').catch(() => '');
+    // fixups between the pick and the amend keep the message of the pick
+    const pick = done.split('\n').reverse().map(l => /^(?:pick|p) ([0-9a-f]+)/.exec(l.trim())?.[1]).find(Boolean);
+    if (!pick) return false;
+    const message = async (ref: string) => (await this.run(['log', '-1', '--format=%B', ref, '--'])).trim();
+    return (await message('HEAD')) === (await message(pick));
   }
 
   /** Drops the commit the rebase is stuck on; may stop again at the next conflict. */
   async rebaseSkip(): Promise<Outcome> {
-    return this.clearPlanWhenDone(await this.attempt(['rebase', '--skip']));
+    return this.clearPlanWhenDone(await this.attempt(['rebase', '--skip']), 'rebase', this.notedAt('ORIG_HEAD'));
   }
 
   /** Where the message files of an interactive rebase live; they must outlast a stop on conflicts. */
   private async planDir(): Promise<string> {
     return path.resolve(this.root, (await this.run(['rev-parse', '--git-path', 'bonsai-rebase'])).trim());
+  }
+
+  /**
+   * The plan directory belongs to the rebase that is running: a new rebase or pull must not clear it (Git would refuse
+   * the new one only after that). Throws a message for the user.
+   */
+  private async refuseWhileRebasing(): Promise<void> {
+    if (await this.rebaseProgress(await this.gitDir())) throw new Error(t('errRebaseRunning'));
   }
 
   private async clearPlan(): Promise<void> {
@@ -519,38 +633,67 @@ export class GitService {
 
   /**
    * Once the operation is over: staged files come back as staged, the leftovers go. Not while it waits for conflicts to
-   * be resolved; but conflicts from a stash that came back after the end of the operation leave nothing to wait for.
+   * be resolved, or after a failed command of the todo list; but conflicts from a stash that came back after the end of
+   * the operation leave nothing to wait for.
    */
-  private async clearPlanWhenDone(o: Outcome): Promise<Outcome> {
-    if (!o.conflicted || !(await this.mergeState())) {
-      await this.restoreStaged();
+  private async clearPlanWhenDone(o: Outcome, op: StagedNote['op'], ours?: (noted: string) => Promise<boolean>): Promise<Outcome> {
+    if (!(o.conflicted || o.stopped) || !(await this.mergeState())) {
+      await this.restoreStaged(op, ours);
       await this.clearPlan();
     }
     return o;
   }
 
-  /** A rebase that fails without starting leaves nothing behind that should outlast the error. */
+  /** Whether `rev` is the commit HEAD was on when the staged files were noted. */
+  private notedAt(rev: string): (noted: string) => Promise<boolean> {
+    return async noted => (await this.run(['rev-parse', '-q', '--verify', `${rev}^{commit}`], undefined, [1])).trim() === noted;
+  }
+
+  /**
+   * After a commit made in Bonsai: if it concluded a merge that a pull with autostash had stopped on conflicts, Git has
+   * just brought the stash back unstaged, and the noted files are staged again. A note that no running operation needs
+   * any more goes.
+   */
+  async afterCommit(): Promise<void> {
+    if (await this.mergeState()) return; // an amend during a rebase, say: the note belongs to the rebase
+    await this.restoreStaged('merge', async noted =>
+      await this.notedAt('HEAD^1')(noted) && !!(await this.run(['rev-parse', '-q', '--verify', 'HEAD^2'], undefined, [1])).trim());
+    await this.clearPlan();
+  }
+
+  /** A rebase that fails without starting leaves nothing behind that should outlast the error; a running one keeps its files. */
   private async attemptOrClear(args: string[], env?: NodeJS.ProcessEnv): Promise<Outcome> {
-    try { return await this.attempt(args, env); } catch (e) { await this.clearPlan(); throw e; }
+    try { return await this.attempt(args, env); } catch (e) {
+      if (!(await this.rebaseProgress(await this.gitDir()))) await this.clearPlan();
+      throw e;
+    }
   }
 
   /**
    * With --autostash Git brings the stash back with `stash apply`, which leaves everything unstaged (new files
-   * excepted). So the staged entries are noted before the rebase, in the same directory as the other leftovers, and
-   * staged again afterwards.
+   * excepted). So the staged entries are noted before the rebase or merge, in the same directory as the other
+   * leftovers, and staged again afterwards. The note says which operation made it and where HEAD was, so that another
+   * operation (one started in a terminal, say) does not take it for its own.
    */
-  private async rememberStaged(): Promise<void> {
+  private async rememberStaged(op: StagedNote['op']): Promise<void> {
     const entries = parseStagedRaw(await this.run(['diff', '--cached', '--raw', '--no-abbrev', '-z', '--no-renames']));
     if (!entries.length) return;
+    const head = (await this.run(['rev-parse', '-q', '--verify', 'HEAD'], undefined, [1])).trim();
     const dir = await this.planDir();
     await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, 'staged.json'), JSON.stringify(entries));
+    await fs.writeFile(path.join(dir, 'staged.json'), JSON.stringify({ op, head, entries } satisfies StagedNote));
   }
 
-  /** Best effort: if anything is off (conflicts from the stash, changed files), the files simply stay unstaged. */
-  private async restoreStaged(): Promise<void> {
+  /**
+   * Stages the noted files again if the note is `op`'s. `ours` decides whether it is this run's, from the HEAD it
+   * noted; without it the caller is the run that made the note. Best effort: if anything is off (conflicts from the
+   * stash, changed files), the files simply stay unstaged.
+   */
+  private async restoreStaged(op: StagedNote['op'], ours?: (noted: string) => Promise<boolean>): Promise<void> {
     try {
-      const entries: StagedEntry[] = JSON.parse(await fs.readFile(path.join(await this.planDir(), 'staged.json'), 'utf8'));
+      const note: StagedNote = JSON.parse(await fs.readFile(path.join(await this.planDir(), 'staged.json'), 'utf8'));
+      if (note.op !== op || (ours && !(await ours(note.head)))) return;
+      const { entries } = note;
       if (!entries.length || await this.hasUnmerged()) return;
       const heads = new Map<string, string>();
       for (let i = 0; i < entries.length; i += 200) {
@@ -568,20 +711,20 @@ export class GitService {
   /**
    * The commits from `hash` to HEAD for the dialog of an interactive rebase onto the parent of `hash`, oldest first.
    * `onBranch` is false if `hash` is not an ancestor of HEAD, `merges` if the range holds merge commits (which the
-   * plain todo list would flatten).
+   * plain todo list would flatten). `branch` is the full name of the checked-out branch, `HEAD` when detached.
    */
-  async rebaseRange(hash: string): Promise<{ base: string; commits: RebaseCommit[]; onBranch: boolean; merges: boolean }> {
+  async rebaseRange(hash: string): Promise<RebaseRange> {
     const onBranch = await this.run(['merge-base', '--is-ancestor', hash, 'HEAD']).then(() => true, () => false);
-    if (!onBranch) return { base: '', commits: [], onBranch, merges: false };
+    if (!onBranch) return { base: '', branch: '', commits: [], onBranch, merges: false };
     return this.rebaseRangeOnto((await this.run(['rev-parse', hash + '^'])).trim());
   }
 
   /** The commits of HEAD that `base` lacks, oldest first, for the dialog of an interactive rebase onto `base`. */
-  async rebaseRangeOnto(base: string): Promise<{ base: string; commits: RebaseCommit[]; onBranch: boolean; merges: boolean }> {
+  async rebaseRangeOnto(base: string): Promise<RebaseRange> {
     const out = await this.run(['log', '--reverse', '--topo-order', `--format=%H${US}%P${US}%s${US}%B${RS}`, `${base}..HEAD`]);
     const rows = out.split(RS).filter(r => r.trim()).map(r => r.trim().split(US));
     return {
-      base, onBranch: true,
+      base, onBranch: true, branch: (await this.run(['rev-parse', '--symbolic-full-name', 'HEAD'])).trim(),
       merges: rows.some(r => r[1].split(' ').length > 1),
       commits: rows.map(([h, , subject, message]) => ({ hash: h, subject, message: message.trim() })),
     };
@@ -592,10 +735,11 @@ export class GitService {
    * nor a commit message needs an editor: see media/rebaseplan.js. Stops on conflicts as a result.
    */
   async interactiveRebase(base: string, entries: PlanEntry[], o: { autostash: boolean }): Promise<Outcome> {
+    await this.refuseWhileRebasing();
     const dir = await this.planDir();
     await fs.rm(dir, { recursive: true, force: true });
     await fs.mkdir(dir, { recursive: true });
-    if (o.autostash) await this.rememberStaged();
+    if (o.autostash) await this.rememberStaged('rebase');
     const slashes = (p: string) => p.replace(/\\/g, '/'); // Git's shell takes forward slashes on Windows, too
     const plan = buildRebasePlan(entries, n => slashes(path.join(dir, `message-${n}.txt`)));
     const todo = path.join(dir, 'todo');
@@ -607,7 +751,7 @@ export class GitService {
       ['-c', 'core.editor=true', 'rebase', '-i', ...(o.autostash ? ['--autostash'] : []), base],
       { GIT_SEQUENCE_EDITOR: `cp "${slashes(todo)}"` },
     );
-    return this.clearPlanWhenDone(outcome);
+    return this.clearPlanWhenDone(outcome, 'rebase');
   }
 
   /** Commits of `ref` that no ref except those in `without` reaches, so they are lost once those refs are gone. */
@@ -622,7 +766,7 @@ export class GitService {
 
   /** A refspec with full ref names, so that a branch and a tag of the same name cannot be mixed up; `:ref` deletes. */
   async pushRefspec(remote: string, spec: string): Promise<void> {
-    await this.run(['push', remote, spec]);
+    await this.pushCli(['push', remote, spec]);
   }
 
   /** Files that differ between a commit and the working tree, untracked ones as added. */
@@ -665,6 +809,30 @@ export class GitService {
     await this.run(['tag', '-d', '--', name]);
   }
 
+  /**
+   * Throws away the unstaged changes to tracked files, from the index, as vscode.git's discard does: staged changes
+   * stay. Names are no patterns. On a branch without commits Git complains and vscode.git ignores it; so does this.
+   */
+  async discardTracked(rels: string[]): Promise<void> {
+    for (const part of pathChunks(rels)) {
+      try {
+        await this.run(['--literal-pathspecs', 'checkout', '-q', '--', ...part]);
+      } catch (e) {
+        if (!/You are on a branch yet to be born/.test(gitOutput(e))) throw e;
+      }
+    }
+  }
+
+  /** Deletes untracked files for good, as vscode.git does without the trash (`git clean`, no directories). */
+  async deleteUntracked(rels: string[]): Promise<void> {
+    for (const part of pathChunks(rels)) await this.run(['--literal-pathspecs', 'clean', '-f', '-q', '--', ...part]);
+  }
+
+  /** Puts submodules back on the commit the repository records, as vscode.git's discard does for them. */
+  async updateSubmodules(rels: string[]): Promise<void> {
+    for (const part of pathChunks(rels)) await this.run(['--literal-pathspecs', 'submodule', 'update', '--', ...part]);
+  }
+
   /** Throws away every uncommitted change to tracked files, conflicts included; untracked files and stashes stay. */
   async discardAll(): Promise<void> {
     await this.run(['reset', '--hard', 'HEAD']);
@@ -673,8 +841,10 @@ export class GitService {
   /** Aborts the running merge, cherry-pick, revert or rebase and restores the state before it. */
   async abort(kind: StateKind): Promise<void> {
     await this.run([kind === 'cherryPick' ? 'cherry-pick' : kind, '--abort']);
-    if (kind === 'rebase') {
-      await this.restoreStaged(); // an abort puts the autostash back unstaged as well
+    if (kind === 'rebase' || kind === 'merge') {
+      // An abort puts the autostash back unstaged as well. HEAD is back where the merge started; after a rebase that is
+      // ORIG_HEAD, which the rebase set when it started
+      await this.restoreStaged(kind, this.notedAt(kind === 'merge' ? 'HEAD' : 'ORIG_HEAD'));
       await this.clearPlan();
     }
   }
@@ -690,13 +860,22 @@ export class GitService {
     return (await this.run(['rev-parse', '--absolute-git-dir'])).trim();
   }
 
-  /** Branch and step of a running rebase (merge backend: .git/rebase-merge), undefined if none is running. */
-  private async rebaseProgress(dir: string): Promise<RebaseProgress | undefined> {
+  /**
+   * Branch and step of a running rebase (merge backend: .git/rebase-merge), undefined if none is running. `message` is
+   * the refused message when the rebase waits because Bonsai's own amend failed (`RebaseProgress.refused`).
+   */
+  private async rebaseProgress(dir: string): Promise<(RebaseProgress & { message?: string }) | undefined> {
     try {
       const read = async (name: string) => (await fs.readFile(path.join(dir, 'rebase-merge', name), 'utf8')).trim();
       // head-name proves a rebase is running; the lists may be missing for a moment, then the counts are 0
       const [head, done, todo] = await Promise.all([read('head-name'), read('done').catch(() => ''), read('git-rebase-todo').catch(() => '')]);
-      return { branch: head.replace(/^refs\/heads\//, ''), ...replaySteps(done, todo) };
+      const progress = { branch: head.replace(/^refs\/heads\//, ''), ...replaySteps(done, todo) };
+      // Only a failed step stays the last one in `done` while the rebase waits; only a file of the plan is Bonsai's
+      const file = AMEND_STEP.exec(done.split('\n').pop() ?? '')?.[1];
+      const rel = file && path.relative(path.join(dir, 'bonsai-rebase'), path.resolve(file));
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return progress;
+      const message = await fs.readFile(path.resolve(file), 'utf8').then(m => m.trim(), () => undefined);
+      return message === undefined ? progress : { ...progress, refused: true, message };
     } catch { return undefined; }
   }
 
@@ -711,7 +890,10 @@ export class GitService {
     } catch { return undefined; }
   }
 
-  /** The merge, cherry-pick or revert in progress, recognised by its marker ref; undefined if none. */
+  /**
+   * The merge, cherry-pick or revert in progress, recognised by its marker ref, or the rebase, recognised by its
+   * directory; undefined if none.
+   */
   async mergeState(): Promise<MergeState | undefined> {
     const dir = await this.gitDir();
     let kind: StateKind | undefined;
@@ -720,11 +902,14 @@ export class GitService {
       const found = await this.marker(dir, marker);
       if (found) { hash = found; kind = k; break; }
     }
-    if (!kind) return undefined;
-    if (kind === 'rebase') {
-      // Git leaves a stale REBASE_HEAD behind after a finished rebase, so the rebase directory decides
-      const rebase = await this.rebaseProgress(dir);
-      return rebase && { kind, rebase, theirs: hash.slice(0, 7), hash, message: '' };
+    if (!kind) {
+      // Git leaves a stale REBASE_HEAD behind after a finished rebase, so the rebase directory decides. A rebase that
+      // waits after a failed `exec` has no REBASE_HEAD at all, and the banner has to show it all the same.
+      const progress = await this.rebaseProgress(dir);
+      if (!progress) return undefined;
+      const { message, ...rebase } = progress;
+      const head = rebase.refused ? '' : (await this.marker(dir, 'REBASE_HEAD')) ?? '';
+      return { kind: 'rebase', rebase, theirs: head.slice(0, 7), hash: head, message: message ?? '' };
     }
     let message = '';
     try {
@@ -739,7 +924,7 @@ export class GitService {
 
   /** Existing index stages of a conflicted file: 1 = base, 2 = ours, 3 = theirs. */
   private async stages(rel: string): Promise<Set<number>> {
-    const out = await this.run(['ls-files', '-u', '-z', '--', rel]);
+    const out = await this.run(['--literal-pathspecs', 'ls-files', '-u', '-z', '--', rel]);
     return new Set(out.split('\0').map(l => /^\d+ \w+ (\d)\t/.exec(l)?.[1]).filter(Boolean).map(Number));
   }
 
@@ -750,7 +935,7 @@ export class GitService {
       const change = !stages.has(stage) ? 'deleted' : stages.has(1) ? 'modified' : 'added';
       if (!ref) return { change };
       try {
-        const [hash, subject, date] = (await this.run(['log', '-1', `--format=%h${US}%s${US}%at`, ref, '--', rel])).trim().split(US);
+        const [hash, subject, date] = (await this.run(['--literal-pathspecs', 'log', '-1', `--format=%h${US}%s${US}%at`, ref, '--', rel])).trim().split(US);
         return { change, hash, subject, date: Number(date) };
       } catch { return { change }; }
     };
@@ -831,17 +1016,17 @@ export class GitService {
     const abs = path.resolve(this.root, rel);
     if (!isInside(this.root, abs)) throw new Error(`Invalid path: ${rel}`);
     await fs.writeFile(abs, content, 'utf8');
-    await this.run(['add', '--', rel]);
+    await this.run(['--literal-pathspecs', 'add', '--', rel]);
   }
 
-  /** Resolve a conflict with one side and stage it. If that side deleted the file, it is removed. */
+  /** Resolve a conflict with one side and stage it. If that side deleted the file, it is removed. Names are no patterns. */
   async resolveUsing(rels: string[], side: 'ours' | 'theirs'): Promise<void> {
     for (const rel of rels) {
       if ((await this.stages(rel)).has(side === 'ours' ? 2 : 3)) {
-        await this.run(['checkout', `--${side}`, '--', rel]);
-        await this.run(['add', '--', rel]);
+        await this.run(['--literal-pathspecs', 'checkout', `--${side}`, '--', rel]);
+        await this.run(['--literal-pathspecs', 'add', '--', rel]);
       } else {
-        await this.run(['rm', '-q', '--', rel]);
+        await this.run(['--literal-pathspecs', 'rm', '-q', '--', rel]);
       }
     }
   }

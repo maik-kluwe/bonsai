@@ -1,6 +1,17 @@
 // @ts-check
 (function () {
-  const vscode = acquireVsCodeApi();
+  const vscodeApi = acquireVsCodeApi();
+  /** The repository on screen, as the last `repos` named it; undefined before the first one. */
+  let shownRoot = /** @type {string | undefined} */ (undefined);
+  /** Every message to the host names the repository on screen (`root`), so that the host can drop one sent for another. */
+  const vscode = {
+    postMessage: (/** @type {any} */ m) => vscodeApi.postMessage(shownRoot === undefined ? m : { root: shownRoot, ...m }),
+    getState: () => vscodeApi.getState(),
+    setState: (/** @type {any} */ s) => vscodeApi.setState(s),
+  };
+  /** Root paths of one repository may differ in spelling: a trailing separator, the case on Windows (`sameRoot` in src/paths.ts). */
+  const rootKey = (/** @type {string} */ r) => { const s = r.replace(/[\\/]+$/, ''); return /^[a-z]:|\\/i.test(s) ? s.toLowerCase() : s; };
+  const sameRoot = (/** @type {string | undefined} */ a, /** @type {string | undefined} */ b) => a !== undefined && b !== undefined && rootKey(a) === rootKey(b);
   const ROW_H = 24;
   // Width calculation of the graph, shared with the tests (media/lanes.js)
   const { LANE_W, visibleLanes, rowLayout } = /** @type {any} */ (window).BonsaiLanes;
@@ -101,12 +112,61 @@
   /** @param {HTMLElement} el @param {string} sel */
   const closest = (el, sel) => /** @type {HTMLElement | null} */ (el.closest(sel));
 
+  // ---------- Another repository ----------
+
+  /** A `repos` has arrived; the first one only says which draft to show. */
+  let reposSeen = false;
+
+  /**
+   * `repos` names the repository to show. Another one than before closes every window, question and menu of the old
+   * one and empties the graph, the selection, the diff and the details; the activity popup stays, it covers all
+   * repositories. The commit box shows the draft of the new one. The same one again (when another repository was
+   * opened, say) changes nothing.
+   */
+  function showRepo(/** @type {string | undefined} */ root) {
+    if (reposSeen && (root === shownRoot || sameRoot(root, shownRoot))) return;
+    const switching = reposSeen;
+    reposSeen = true;
+    shownRoot = root;
+    prefill = createPrefill(); // as after a reload: a draft that is empty gets MERGE_MSG again
+    showDraft();
+    if (!switching) return;
+    menu.hidden = true;
+    recentPending = false;
+    if (askDialog.isOpen) cancelAskDlg();
+    for (const close of [closeCoDlg, closeStashDlg, closePushDlg, closePullDlg, closeFetchDlg, closeConflictDlg, closeMergeDlg]) close();
+    selection.clear();
+    local.forget();
+    lineSel.clear();
+    nav.forget();
+    selectedRef = null;
+    newBranch = null;
+    toRestore = undefined;
+    errorEl.hidden = true;
+    clearDetails();
+    diffEl.className = 'empty';
+    diffEl.textContent = t('selectFile');
+    renderToolbar();
+    renderRefs();
+    renderChanges();
+    renderMerge();
+    spacer.style.height = '0px';
+    list.scrollTop = 0;
+    renderRows();
+  }
+
   // ---------- Messages from the extension host ----------
 
   window.addEventListener('message', e => {
     const m = e.data;
+    // An answer about a repository that is no longer shown (sent before the switch, or by a flow still running there)
+    if (m.root !== undefined && !sameRoot(m.root, shownRoot)) {
+      if (m.type === 'committed') forgetDraft(m.root); // that message is in the commit now
+      return;
+    }
     switch (m.type) {
       case 'repos':
+        showRepo(m.selected);
         repoSel.innerHTML = m.repos.map(r => `<option value="${esc(r.root)}" title="${esc(r.root)}" ${r.root === m.selected ? 'selected' : ''}>${esc(r.name)}</option>`).join('')
           || `<option>${t('noRepo')}</option>`;
         break;
@@ -148,12 +208,22 @@
         break;
       case 'error':
         nav.failed();
-        details.classList.remove('pending');
-        errorEl.textContent = m.message;
-        errorEl.hidden = false;
+        // The pane still shows the commit chosen before, while another row is marked
+        // Only the note changes: the commit stays asked for, in case the error was about something else
+        if (details.classList.contains('pending')) showDetailsNote('empty', t('detailsFailed'));
+        // The inputs of the merge dialog may be what failed: a window that still loads would wait for good
+        if (dialog.isOpen && !dialog.state) closeMergeDlg();
+        showError(m.message);
         break;
     }
   });
+
+  /** The error line at the bottom, above every window; its ✕ closes it. */
+  function showError(/** @type {string} */ message) {
+    errorEl.innerHTML = `<span>${esc(message)}</span><button data-eclose title="${t('errorClose')}" aria-label="${t('errorClose')}">✕</button>`;
+    errorEl.hidden = false;
+  }
+  errorEl.addEventListener('click', e => { if (closest(/** @type {HTMLElement} */ (e.target), '[data-eclose]')) errorEl.hidden = true; });
 
   // ---------- Toolbar ----------
 
@@ -189,7 +259,9 @@
   filterEl.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || !nav.filter) return;
     const i = nav.findMatch(e.shiftKey);
-    if (i >= 0) select(i, true);
+    if (i < 0) return;
+    if (nav.view !== 'graph') setView('graph'); // as in Fork: the match is shown in the commit list
+    select(i, true);
   });
 
   // ---------- Views ----------
@@ -201,6 +273,8 @@
     $('#changes-view').hidden = v !== 'changes';
     document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', /** @type {HTMLElement} */ (n).dataset.view === v));
     if (v === 'graph') { applyScroll(); renderRows(); }
+    // The look may have changed in Local Changes: the Changes tab of the details follows it
+    if (v === 'graph' && pane.current && pane.tab === 'changes' && details.querySelector('.cbody')) { pane.enterChanges(); renderChangesDiff(); }
   }
   /** A scroll position waiting for the list to be visible: a hidden list cannot scroll (see "After a reload"). */
   let scrollWaiting = 0;
@@ -350,11 +424,11 @@
   refsEl.addEventListener('dblclick', e => {
     const li = closest(/** @type {HTMLElement} */ (e.target), '.ref');
     if (!li) return;
-    const { kind, name, index } = li.dataset;
+    const { kind, name, hash, index } = li.dataset;
     if (kind === 'head') vscode.postMessage({ type: 'checkout', ref: name });
     // Remote branch: Git creates a tracking branch via DWIM.
-    if (kind === 'remote') vscode.postMessage({ type: 'checkout', ref: localBranchName(name) });
-    if (kind === 'stash') vscode.postMessage({ type: 'stashAction', action: 'apply', index: Number(index), name });
+    if (kind === 'remote') vscode.postMessage({ type: 'checkout', ref: localBranchName(name, nav.data.remotes) });
+    if (kind === 'stash') vscode.postMessage({ type: 'stashAction', action: 'apply', index: Number(index), name, hash });
   });
 
   refsEl.addEventListener('contextmenu', e => {
@@ -363,7 +437,7 @@
     e.preventDefault();
     const { kind, name, hash, index } = li.dataset;
     const info = nav.data.refs.find(r => r.kind === kind && r.name === name);
-    showMenu(e, menus.ref({ ...info, kind, name, hash, index: Number(index), currentBranch: nav.data.currentBranch }));
+    showMenu(e, menus.ref({ ...info, kind, name, hash, index: Number(index), currentBranch: nav.data.currentBranch, remotes: nav.data.remotes }));
   });
 
   /** Show stash contents in the details pane (fallback when the base is not in the loaded log). */
@@ -469,7 +543,7 @@
     if (e.detail === 2 && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       const c = nav.data.commits[i];
       if (c.stash !== undefined) return;
-      const targets = checkoutTargets(nav.refsAt(c.hash), nav.data.currentBranch);
+      const targets = checkoutTargets(nav.refsAt(c.hash), nav.data.currentBranch, nav.data.remotes);
       if (targets.length === 1) vscode.postMessage({ type: 'checkout', ref: targets[0] });
       else if (targets.length > 1) showMenu(e, menus.checkoutChoices(targets));
     }
@@ -481,7 +555,7 @@
     const c = nav.data.commits[Number(row.dataset.i)];
     if (c.hash === WORKTREE) return;
     select(Number(row.dataset.i), false);
-    if (c.stash !== undefined) { showMenu(e, menus.stash({ index: c.stash, name: c.subject })); return; }
+    if (c.stash !== undefined) { showMenu(e, menus.stash({ index: c.stash, name: c.subject, hash: c.hash })); return; }
     const branches = nav.refsAt(c.hash).filter(r => r.kind === 'head').map(r => r.name);
     showMenu(e, menus.commit({ hash: c.hash, subject: c.subject, branches, parents: c.parents, head: nav.data.head, currentBranch: nav.data.currentBranch }));
   });
@@ -530,7 +604,11 @@
     details.classList.toggle('collapsed', detailsHidden || idle);
     $('.hsplitter').classList.toggle('off', detailsHidden || idle);
     const toggle = details.querySelector('.dtoggle');
-    if (toggle) toggle.setAttribute('title', t(detailsHidden ? 'detailsShow' : 'detailsHide'));
+    if (toggle) {
+      const tip = t(detailsHidden ? 'detailsShow' : 'detailsHide');
+      toggle.setAttribute('title', tip);
+      toggle.setAttribute('aria-label', tip);
+    }
   }
 
   function setDetailsHidden(/** @type {boolean} */ on) {
@@ -675,7 +753,7 @@
   // ---------- Merge in progress ----------
 
   const mergeBar = $('#mergebar');
-  const prefill = createPrefill();
+  let prefill = createPrefill();
 
   /** Puts a full commit message into the subject and body fields. */
   function setMessage(/** @type {string} */ message) {
@@ -703,17 +781,23 @@
   }
 
   mergeBar.addEventListener('click', e => {
-    const what = /** @type {HTMLElement} */ (e.target).dataset.merge;
+    const what = closest(/** @type {HTMLElement} */ (e.target), '[data-merge]')?.dataset.merge;
     if (what === 'abort') vscode.postMessage({ type: 'mergeAbort' });
     else if (what === 'continue') vscode.postMessage({ type: 'rebaseContinue' });
     else if (what === 'skip') vscode.postMessage({ type: 'rebaseSkip' });
-    else if (what === 'resolve') {
+    else if (what === 'resolve' && nav.data.merge?.rebase?.refused) {
+      // Git refused the new message: amend the commit with it (as in Fork), a draft in the box stays
+      setView('changes');
+      amendEl.checked = true;
+      if (!subjectEl.value && !bodyEl.value) setMessage(nav.data.merge.message);
+      else { updateCommitBox(); keepMessage(); }
+    } else if (what === 'resolve') {
       // jump to the first conflict file
       const first = nav.data.unstaged.find(f => f.conflict);
       if (!first) return;
       setView('changes');
       local.load(selection.only('unstaged', first.path, nav.data));
-      renderChanges();
+      renderChanges(false);
     }
   });
 
@@ -726,7 +810,10 @@
   function openMergeDlg(/** @type {string} */ path) {
     dialog.open(path);
     mergeDlg.hidden = false;
-    mergeDlg.innerHTML = `<div class="mdlg"><div class="mhead"><b>${t('mergeDialogTitle')}</b><span>${esc(path)}</span></div><div class="mload">${t('mergeLoading')}</div></div>`;
+    // Closable while it loads; the focus leaves the button that opened it, so that Enter does not open it once more
+    mergeDlg.innerHTML = `<div class="mdlg"><div class="mhead"><b>${t('mergeDialogTitle')}</b><span class="mfile">${esc(path)}</span><span class="grow"></span>`
+      + `<button data-mact="close" title="${t('cancel')}">✕</button></div><div class="mload">${t('mergeLoading')}</div></div>`;
+    /** @type {HTMLElement} */ (mergeDlg.querySelector('[data-mact="close"]')).focus();
   }
 
   function closeMergeDlg() {
@@ -740,13 +827,14 @@
     if ('stale' in answer) return;
     if ('refused' in answer) {
       closeMergeDlg();
-      errorEl.textContent = t('mergeNA', t(REASONS[answer.refused]));
-      errorEl.hidden = false;
+      showError(t('mergeNA', t(REASONS[answer.refused])));
       return;
     }
     buildMergeDlg();
     updateMergeDlg();
     showConflict(dialog.goTo(0));
+    // Rebuilt, the window lost the focus: it goes to the first conflict, where Enter does nothing
+    /** @type {HTMLElement} */ (mergeDlg.querySelector('.mcb') ?? mergeDlg.querySelector('[data-mact="close"]')).focus({ preventScroll: true });
   }
 
   function buildMergeDlg() {
@@ -837,7 +925,7 @@
   });
 
   mergeDlg.addEventListener('click', e => {
-    const act = /** @type {HTMLElement} */ (e.target).dataset.mact;
+    const act = closest(/** @type {HTMLElement} */ (e.target), '[data-mact]')?.dataset.mact;
     if (act === 'close') closeMergeDlg();
     else if (!dialog.state) return;
     else if (act === 'resolve') { if (dialog.resolve()) closeMergeDlg(); }
@@ -857,12 +945,13 @@
   /** @param {string} which */
   const filesOf = which => which === 'staged' ? nav.data.staged : nav.data.unstaged;
 
-  function renderChanges() {
+  /** Draws the two lists. `reload` false: the caller has just asked for the diff of the new selection itself. */
+  function renderChanges(reload = true) {
     selection.prune(nav.data);
     // After each refresh: keep the diff file, otherwise pick a successor
     const restored = selection.restore(nav.data);
     if (restored === 'clear') { local.forget(); diffEl.className = 'empty'; diffEl.textContent = t('selectFile'); }
-    else local.load(restored);
+    else if (reload) local.load(restored);
     for (const which of /** @type {const} */ (['unstaged', 'staged'])) {
       const files = filesOf(which);
       const box = $('#' + which);
@@ -961,11 +1050,12 @@
       redrawDiff();
       return;
     }
-    if (el.dataset.file && local.fileAction(el.dataset.file) === 'merge') openMergeDlg(local.shown.path);
+    const btn = closest(el, 'button')?.dataset ?? /** @type {DOMStringMap} */ ({});
+    if (btn.file && local.fileAction(btn.file) === 'merge') openMergeDlg(local.shown.path);
     const hunk = closest(el, '.hunk');
-    if (el.dataset.hunk && hunk) local.hunk(Number(hunk.dataset.i), el.dataset.hunk);
-    if (el.dataset.lines && hunk) {
-      local.lines(Number(hunk.dataset.i), el.dataset.lines);
+    if (btn.hunk && hunk) local.hunk(Number(hunk.dataset.i), btn.hunk);
+    if (btn.lines && hunk) {
+      local.lines(Number(hunk.dataset.i), btn.lines);
       redrawDiff(); // the marks are gone
       return;
     }
@@ -1034,7 +1124,7 @@
   /** Click selection as in the Explorer: plain, Ctrl/Cmd = toggle, Shift = range. */
   function clickFile(/** @type {'staged' | 'unstaged'} */ which, /** @type {number} */ i, /** @type {{shiftKey?: boolean, ctrlKey?: boolean, metaKey?: boolean}} */ e) {
     local.load(selection.click(which, nav.data, i, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey }));
-    renderChanges();
+    renderChanges(false);
   }
 
   const changesView = $('#changes-view');
@@ -1044,7 +1134,7 @@
     const box = closest(el, '.clist');
     if (!box) return;
     const which = box.id === 'staged' ? 'staged' : 'unstaged';
-    const bulk = el.dataset.bulk;
+    const bulk = closest(el, '[data-bulk]')?.dataset.bulk;
     if (bulk) { vscode.postMessage({ type: bulk, paths: selection.paths(which) }); return; }
     const li = closest(el, '.file');
     if (!li) return;
@@ -1065,7 +1155,7 @@
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       local.load(selection.move(which, nav.data, e.key === 'ArrowDown' ? 1 : -1, { shift: e.shiftKey }));
-      renderChanges();
+      renderChanges(false);
       // A long list scrolls: keep the row the diff is for in view (jsdom has no scrollIntoView)
       const at = selection.target();
       if (at) /** @type {any} */ (box.querySelector(`li[data-i="${at.index}"]`))?.scrollIntoView?.({ block: 'nearest' });
@@ -1074,7 +1164,7 @@
     if (!(e.key === 'a' && (e.ctrlKey || e.metaKey))) return;
     e.preventDefault();
     selection.selectAll(which, nav.data);
-    renderChanges();
+    renderChanges(false); // the diff file stays
     // The webview host triggers a native "select all" despite preventDefault and turns the whole page blue
     for (const ms of [0, 60, 200]) setTimeout(() => window.getSelection()?.removeAllRanges(), ms);
   });
@@ -1112,8 +1202,35 @@
     if (commitBlocker(state)) return;
     vscode.postMessage({ type: 'commit', message: state.message, amend: state.amend });
   }
-  /** The draft of the message stays across a reload of the page (see "After a reload"). */
-  const keepMessage = () => keep({ subject: subjectEl.value, body: bodyEl.value, amend: amendEl.checked });
+  /**
+   * The draft of the message (subject, body, Amend) is kept per repository, as in Fork, and stays across a reload of the
+   * page (see "After a reload"). An empty draft is not kept.
+   */
+  const keepMessage = () => {
+    const drafts = { ...(vscode.getState()?.drafts ?? {}) };
+    const key = draftKey(drafts);
+    if (subjectEl.value || bodyEl.value || amendEl.checked) drafts[key] = { subject: subjectEl.value, body: bodyEl.value, amend: amendEl.checked };
+    else delete drafts[key];
+    keep({ drafts });
+  };
+  /** Where the draft of the repository on screen is kept: under its root ('' while there is none). */
+  const draftKey = (/** @type {Record<string, any>} */ drafts) =>
+    shownRoot === undefined ? '' : Object.keys(drafts).find(k => sameRoot(k, shownRoot)) ?? shownRoot;
+  /** A commit in a repository that is not on screen took the message of its draft. */
+  function forgetDraft(/** @type {string} */ root) {
+    const drafts = { ...(vscode.getState()?.drafts ?? {}) };
+    for (const key of Object.keys(drafts)) if (sameRoot(key, root)) delete drafts[key];
+    keep({ drafts });
+  }
+  /** Fills the commit box with the draft of the repository on screen. */
+  function showDraft() {
+    const drafts = vscode.getState()?.drafts ?? {};
+    const d = drafts[draftKey(drafts)] ?? {};
+    subjectEl.value = typeof d.subject === 'string' ? d.subject : '';
+    bodyEl.value = typeof d.body === 'string' ? d.body : '';
+    amendEl.checked = d.amend === true;
+    updateCommitBox();
+  }
   subjectEl.addEventListener('input', () => { updateCommitBox(); keepMessage(); });
   bodyEl.addEventListener('input', keepMessage);
   amendEl.addEventListener('change', () => {
@@ -1204,7 +1321,7 @@
   }
   pushDlg.addEventListener('change', e => {
     const el = /** @type {HTMLInputElement} */ (e.target);
-    if (el.id === 'pbranch') { pushDialog.setBranch(el.value); showPushDlg(); }
+    if (el.id === 'pbranch') { pushDialog.setBranch(el.value); showPushDlg(); /** @type {HTMLElement} */ ($('#pbranch')).focus(); } // drawn anew, the box keeps the focus
     else if (el.id === 'ptarget') pushDialog.setTarget(Number(el.value));
     else if (el.dataset.popt) pushDialog.setOption(el.dataset.popt, el.checked);
   });
@@ -1450,6 +1567,7 @@
     else if (fetchDialog.isOpen) closeFetchDlg();
     else if (conflictDialog.isOpen) closeConflictDlg();
     else if (dialog.isOpen) closeMergeDlg();
+    else if (activity.isOpen) activity.close();
   });
 
   // ---------- Drag and drop of branches ----------
@@ -1498,11 +1616,13 @@
 
   // ---------- Splitter ----------
 
-  function drag(/** @type {HTMLElement} */ handle, /** @type {(e: MouseEvent) => void} */ onMove) {
+  /** While a splitter is dragged the whole page shows its cursor: `rows` for the one between the list and the details. */
+  function drag(/** @type {HTMLElement} */ handle, /** @type {(e: MouseEvent) => void} */ onMove, rows = false) {
     handle.addEventListener('mousedown', down => {
       down.preventDefault();
       document.body.classList.add('dragging');
-      const up = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', up); document.body.classList.remove('dragging'); };
+      document.body.classList.toggle('rows', rows);
+      const up = () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', up); document.body.classList.remove('dragging', 'rows'); };
       window.addEventListener('mousemove', onMove);
       window.addEventListener('mouseup', up);
     });
@@ -1515,19 +1635,17 @@
   drag($('.hsplitter'), e => {
     const rect = $('#center').getBoundingClientRect();
     document.documentElement.style.setProperty('--details-h', Math.max(80, Math.min(rect.bottom - e.clientY, rect.height - 80)) + 'px');
-  });
+  }, true);
 
   // ---------- After a reload ----------
 
   // Moving the tab to another window loads the page anew while the host stays as it is. What the user was doing comes
-  // back from vscode.getState: the filter, the tab, the draft of the commit message, and, with the first commits,
-  // the selected commit and the scroll position. (Which repository is chosen is the host's business.)
+  // back from vscode.getState: the filter, the tab, the draft of the commit message (of the repository the first `repos`
+  // names), and, with the first commits, the selected commit and the scroll position. (Which repository is chosen is the
+  // host's business.)
   const kept = vscode.getState() ?? {};
   if (typeof kept.filter === 'string' && kept.filter) { filterEl.value = kept.filter; nav.setFilter(kept.filter); }
-  if (typeof kept.subject === 'string') subjectEl.value = kept.subject;
-  if (typeof kept.body === 'string') bodyEl.value = kept.body;
-  amendEl.checked = kept.amend === true;
-  updateCommitBox();
+  showDraft();
   if (kept.view === 'changes') setView('changes');
   /** @type {{ hash?: string, scrollTop?: number } | undefined} */
   let toRestore = { hash: typeof kept.selectedHash === 'string' ? kept.selectedHash : undefined, scrollTop: typeof kept.scrollTop === 'number' ? kept.scrollTop : undefined };

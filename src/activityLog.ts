@@ -37,7 +37,7 @@ export const MAX_OUTPUT = 4000;
 
 const WRITE_COMMANDS = new Set([
   'add', 'apply', 'branch', 'checkout', 'cherry-pick', 'clean', 'commit', 'fetch', 'merge', 'pull', 'push',
-  'rebase', 'reset', 'restore', 'revert', 'rm', 'switch', 'tag', 'update-index', 'update-ref',
+  'rebase', 'reset', 'restore', 'revert', 'rm', 'submodule', 'switch', 'tag', 'update-index', 'update-ref',
 ]);
 
 /** Whether a Git command changes the repository. `-c key=value` pairs and `--options` in front of the command are skipped. */

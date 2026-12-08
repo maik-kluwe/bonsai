@@ -10,7 +10,20 @@ export function repoRelative(root: string, file: string, p: typeof nodePath = no
  * repository each time `repositories` is read, so `===` and `includes` cannot tell.
  */
 export function sameRepo(a: { rootUri: { fsPath: string } } | undefined, b: { rootUri: { fsPath: string } } | undefined): boolean {
-  return !!a && !!b && a.rootUri.fsPath === b.rootUri.fsPath;
+  return !!a && !!b && sameRoot(a.rootUri.fsPath, b.rootUri.fsPath);
+}
+
+/**
+ * Whether two root paths name the same repository, also in another spelling: a trailing separator, and on Windows
+ * the case (of the drive letter, say). The view names the repository a message is about by its root.
+ */
+export function sameRoot(a: string | undefined, b: string | undefined, p: typeof nodePath = nodePath): boolean {
+  if (a === undefined || b === undefined) return false;
+  const key = (r: string) => {
+    const n = p.normalize(r).replace(/[\\/]+$/, '');
+    return p.sep === '\\' ? n.toLowerCase() : n;
+  };
+  return key(a) === key(b);
 }
 
 /**
