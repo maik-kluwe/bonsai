@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 - 2026-12-07
+## 0.7.0 - 2026-12-08
 
 ### Changed
 - The pull window lets you choose the remote and the branch to pull from, as in Fork; it starts at the upstream and leaves the tracking alone. A branch without an upstream, or one whose upstream was deleted on the server, gets the window with no branch chosen instead of an error. "Pull into" on a remote branch opens the same window with that branch.
