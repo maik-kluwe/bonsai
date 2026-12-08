@@ -37,8 +37,9 @@ describe('describeAction', () => {
     assert.deepEqual(describeAction({ type: 'fetch' }), { title: 'Fetch', subtitle: undefined });
     assert.deepEqual(describeAction({ type: 'fetch', remote: 'origin' }), { title: 'Fetch', subtitle: 'origin' });
     assert.deepEqual(describeAction({ type: 'pullPrepare' }), { title: 'Fetch' });
-    assert.deepEqual(describeAction({ type: 'pull', rebase: false, stash: true }), { title: 'Pull' });
-    assert.deepEqual(describeAction({ type: 'pull', rebase: true, stash: false }), { title: 'Pull (rebase)' });
+    const from = { remote: 'origin', branch: 'dev', into: 'main' };
+    assert.deepEqual(describeAction({ type: 'pull', ...from, rebase: false, stash: true }), { title: 'Pull', subtitle: 'origin/dev → main' });
+    assert.deepEqual(describeAction({ type: 'pull', ...from, rebase: true, stash: false }), { title: 'Pull (rebase)', subtitle: 'origin/dev → main' });
   });
 
   test('titles follow Fork, the subtitle names what it is about', () => {

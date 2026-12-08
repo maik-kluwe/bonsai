@@ -60,7 +60,8 @@
         ...(tracked && current ? [send(t('pullEntry', upstream), { type: 'pullPrepare' })] : []),
         { label: t('pushEntry'), ui: { name: 'openPushDlg', arg: name } },
       ] : kind === 'tag' ? [send(t('pushEntry'), { type: 'pushTag', name })]
-        : kind === 'remote' && currentBranch ? [send(t('pullIntoEntry', currentBranch), { type: 'pullInto', ref: name })] : [];
+        // The pull dialog, with this branch chosen (the host splits remote and branch)
+        : kind === 'remote' && currentBranch ? [send(t('pullIntoEntry', currentBranch), { type: 'pullPrepare', ref: name })] : [];
       const local = kind === 'head' ? [send(t('trackingEntry'), { type: 'setTracking', name }), send(t('renameEntry'), { type: 'renameBranch', name })] : [];
       // Git refuses to delete the checked-out branch, so it is not offered
       const type = { remote: 'deleteRemoteBranch', tag: 'deleteTag', head: name !== currentBranch ? 'deleteBranch' : '' }[kind];

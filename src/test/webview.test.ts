@@ -17,7 +17,10 @@ const answer: ToWebview = { type: 'details', details: { ...info, body: '', commi
 
 const pullInfo = (over: Partial<PullInfo> = {}): ToWebview => ({
   type: 'pullInfo',
-  info: { upstream: 'origin/main', into: 'main', behind: 2, changes: 1, overwritten: ['a.txt'], reapplyConflicts: [], rebase: false, ...over },
+  info: {
+    remotes: [{ name: 'origin', branches: ['main'] }], remote: 'origin', branch: 'main', into: 'main',
+    behind: 2, changes: 1, overwritten: ['a.txt'], reapplyConflicts: [], rebase: false, ...over,
+  },
 });
 
 let page: WebviewPage;
@@ -62,7 +65,7 @@ describe('the pull dialog', () => {
     assert.equal(page.$<HTMLInputElement>('#pulldlg [data-pullopt="stash"]').checked, true);
 
     page.click('#pulldlg [data-pullact="pull"]');
-    assert.deepEqual(page.sentOf('pull'), [{ type: 'pull', rebase: false, stash: true }]);
+    assert.deepEqual(page.sentOf('pull'), [{ type: 'pull', remote: 'origin', branch: 'main', into: 'main', rebase: false, stash: true }]);
     assert.equal(page.$('#pulldlg').hidden, true, 'the dialog closes with the pull');
   });
 

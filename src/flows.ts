@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { ForcePushMode, Status, type Change, type Repository } from './git';
 import type { GitService, Outcome } from './gitService';
-import { sanitizePullChoice, type CheckoutInfo, type CheckoutMode, type PullInfo } from './protocol';
+import { sanitizePullChoice, type CheckoutInfo, type CheckoutMode, type PullInfo, type PullSource } from './protocol';
 import { MERGE_OPTIONS, RESET_MODES, createdRemoteBranch, isAuthFailure, remoteMessages, unsupportedWithConflicts, type MergeOption, type PushOptions, type ResetMode } from './operations';
 import { checkHunk, hunkBody, hunkPatch, linesPatch, parseDiff, type Hunk, type ParsedDiff } from './diff';
 import { mergeInfo } from './snapshot';
@@ -430,52 +430,86 @@ export const freshness = {
   },
 };
 
+/** The fetches of the pull that are running, by `freshness.key`. */
+const fetching = new Map<string, Promise<void>>();
+
+/**
+ * The pull's fetch, one per remote at a time: a choice made in the dialog while it runs waits for the same one, as two
+ * fetches of a remote at once can trip over each other's ref locks.
+ */
+function fetchForPull(c: FlowCtx, remote: string): Promise<void> {
+  const key = freshness.key(c, remote);
+  let run = fetching.get(key);
+  if (!run) {
+    run = (async () => {
+      try {
+        await c.progress('Fetch', () => c.api(c.repo.fetch({ remote, prune: true })));
+        freshness.mark(c, remote);
+      } finally {
+        fetching.delete(key);
+      }
+    })();
+    fetching.set(key, run);
+  }
+  return run;
+}
+
 /** Fetches from one remote, or from all; what is gone on the server is removed here, too. */
 export async function runFetch(c: FlowCtx, remote?: string): Promise<void> {
   await c.progress('Fetch', () => c.api(c.repo.fetch(remote ? { remote, prune: true } : { all: true, prune: true })));
   freshness.mark(c, remote);
 }
 
-/** The checked-out branch and the remote branch it tracks, or undefined after telling the user there is none. */
-async function pullTarget(c: FlowCtx): Promise<{ branch: string; upstream: string } | undefined> {
-  const branch = c.repo.state.HEAD?.name;
-  const head = branch ? (await c.svc.refs()).find(r => r.kind === 'head' && r.name === branch) : undefined;
-  if (!branch || !head?.upstream) { c.ui.error(t('errNoUpstream', branch ?? 'HEAD')); return undefined; }
-  return { branch, upstream: head.upstream };
-}
-
 /**
- * The first half of a pull: fetches the upstream (and prunes, as Fork does) and looks at what the local changes would
+ * The first half of a pull: fetches the remote (and prunes, as Fork does) and looks at what the local changes would
  * meet, so that the dialog can say what the boxes will do before Git has refused anything. It starts with what the
  * user ticked the last time; the dialog never ticks a box on its own.
- * Undefined when there is nothing to pull from.
+ * Where from: the choice of the open dialog (`source`), the remote branch of "Pull into" (`ref`), else the upstream.
+ * Without an upstream, or with one deleted on the server, no branch is chosen, on origin or else the first remote
+ * (the upstream's when it was deleted). Undefined after telling the user when there is nothing to pull into or from.
  */
-export async function runPullPrepare(c: FlowCtx): Promise<PullInfo | undefined> {
-  const target = await pullTarget(c);
-  if (!target) return undefined;
-  const { remote } = remoteBranch(c, target.upstream);
+export async function runPullPrepare(c: FlowCtx, o: { ref?: string; source?: PullSource } = {}): Promise<PullInfo | undefined> {
+  const into = c.repo.state.HEAD?.name;
+  if (!into) { c.ui.error(t('errPullDetached')); return undefined; }
+  const remotes = c.repo.state.remotes.map(r => r.name);
+  if (!remotes.length) { c.ui.error(t('errNoRemotes')); return undefined; }
+  const upstream = (await c.svc.refs()).find(r => r.kind === 'head' && r.name === into)?.upstream;
+  const tracked = upstream ? splitRemoteBranch(remotes, upstream) : undefined;
+  const chosen = o.source ?? (o.ref !== undefined ? splitRemoteBranch(remotes, o.ref) : tracked);
+  const remote = chosen?.remote ?? (remotes.includes('origin') ? 'origin' : remotes[0]);
+  if (!remotes.includes(remote) || (o.ref !== undefined && !chosen)) { c.ui.error(t('errPullSourceGone', o.ref ?? remote)); return undefined; }
   // A fetch a few seconds ago is as good as a new one (the Fetch button always asks the server)
-  if (!freshness.isFresh(c, remote)) {
-    await c.progress('Fetch', () => c.api(c.repo.fetch({ remote, prune: true })));
-    freshness.mark(c, remote);
-  }
-  // The prune may just have removed the branch the upstream setting points to
-  const head = (await c.svc.refs()).find(r => r.kind === 'head' && r.name === target.branch);
-  if (!head?.upstream || head.gone) { c.ui.error(t('errUpstreamGone', target.upstream)); return undefined; }
+  if (!freshness.isFresh(c, remote)) await fetchForPull(c, remote);
+  // The prune may just have removed the chosen branch, or the one the upstream setting points to
+  const refs = await c.svc.refs();
+  const exists = (s: PullSource) => refs.some(r => r.kind === 'remote' && r.name === `${s.remote}/${s.branch}`);
+  const gone = !o.source && o.ref === undefined && tracked && !exists(tracked) ? upstream : undefined;
+  const branch = gone ? undefined : chosen?.branch;
+  if (branch !== undefined && !exists({ remote, branch })) { c.ui.error(t('errPullSourceGone', `${remote}/${branch}`)); return undefined; }
   await c.repo.status();
   const last = sanitizePullChoice(c.memory.get(PULL_CHOICE_KEY));
   return {
-    upstream: target.upstream, into: target.branch, rebase: await c.svc.pullRebases(target.branch),
-    ...(last && { last }), ...(await c.svc.pullPreview(target.upstream)),
+    into, remote, ...(branch !== undefined && { branch }), ...(gone && { gone }),
+    remotes: remotes.map(name => ({
+      name,
+      branches: refs.filter(r => r.kind === 'remote' && splitRemoteBranch(remotes, r.name)?.remote === name).map(r => r.name.slice(name.length + 1)),
+    })),
+    rebase: await c.svc.pullRebases(into),
+    ...(last && { last }), ...(branch !== undefined && await c.svc.pullPreview(`${remote}/${branch}`)),
   };
 }
 
-/** The second half: takes what the first one fetched into the branch. Conflicts are shown as after a merge or a rebase. */
-export async function runPull(c: FlowCtx, o: { rebase: boolean; stash: boolean }): Promise<void> {
-  const target = await pullTarget(c);
-  if (!target) return;
+/**
+ * The second half: takes what the first one fetched into the branch, if that is still the one checked out. Pulling
+ * from another branch than the upstream leaves the tracking alone. Conflicts are shown as after a merge or a rebase.
+ */
+export async function runPull(c: FlowCtx, o: { remote: string; branch: string; into: string; rebase: boolean; stash: boolean }): Promise<void> {
+  const current = await c.svc.currentBranch();
+  if (current !== o.into) { c.ui.error(t('errPullOtherBranch', o.into, current ?? 'HEAD')); return; }
+  const source = `${o.remote}/${o.branch}`;
+  if (!(await c.svc.refs()).some(r => r.kind === 'remote' && r.name === source)) { c.ui.error(t('errPullSourceGone', source)); return; }
   await c.memory.set(PULL_CHOICE_KEY, { rebase: o.rebase, stash: o.stash });
-  const outcome = await c.progress('Pull', () => c.svc.integrate(target.upstream, { rebase: o.rebase, autostash: o.stash }));
+  const outcome = await c.progress('Pull', () => c.svc.integrate(source, { rebase: o.rebase, autostash: o.stash }));
   await finish(c.ui, c.repo, outcome);
 }
 
@@ -499,9 +533,18 @@ async function pushRefspec(c: FlowCtx, remote: string, spec: string): Promise<vo
   });
 }
 
-/** Splits a remote branch such as origin/feat/x. */
+/**
+ * Splits a remote branch such as origin/feat/x by the names of the remotes, the longest first: a remote may be called
+ * up/stream, next to one called up. Undefined when no remote fits.
+ */
+function splitRemoteBranch(remotes: string[], full: string): { remote: string; branch: string } | undefined {
+  const remote = remotes.filter(n => full.startsWith(`${n}/`)).sort((a, b) => b.length - a.length)[0];
+  return remote === undefined ? undefined : { remote, branch: full.slice(remote.length + 1) };
+}
+
+/** Splits a remote branch such as origin/feat/x; without a known remote, at the first slash. */
 function remoteBranch(c: FlowCtx, full: string): { remote: string; branch: string } {
-  const remote = c.repo.state.remotes.map(r => r.name).find(n => full.startsWith(`${n}/`)) ?? full.split('/')[0];
+  const remote = splitRemoteBranch(c.repo.state.remotes.map(r => r.name), full)?.remote ?? full.split('/')[0];
   return { remote, branch: full.slice(remote.length + 1) };
 }
 
@@ -603,13 +646,6 @@ export async function runSavePatch(c: FlowCtx, hash: string, subject: string): P
 export async function runFastForward(c: FlowCtx, name: string): Promise<void> {
   await c.svc.fastForward(name);
   await c.repo.status();
-}
-
-/** Fork's "Pull into": a merge that fetches first, so that it takes what is on the server by now. */
-export async function runPullInto(c: FlowCtx, full: string): Promise<void> {
-  const { remote, branch } = remoteBranch(c, full);
-  await c.progress('Fetch', () => c.api(c.repo.fetch({ remote, ref: branch })));
-  await runMerge(c, full);
 }
 
 /**

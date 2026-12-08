@@ -148,6 +148,12 @@ export class Scenario {
     await this.settle();
   }
 
+  /** Choosing an entry of a list, and the host's answer to it. */
+  async select(selector: string, value: string): Promise<void> {
+    this.page.select(selector, value);
+    await this.settle();
+  }
+
   /** A key in a field, and the host's answer to it. */
   async key(selector: string, key: string, init: KeyboardEventInit = {}): Promise<void> {
     this.page.key(selector, key, init);
@@ -229,14 +235,33 @@ export class Scenario {
     return execFileSync('git', ['-C', this.serverDir, ...args], { encoding: 'utf8' }).trim();
   }
 
-  /** The colleague changes one line of a file and pushes. */
-  colleaguePushes(file: string, line: number, text: string): void {
+  /**
+   * A second server as another remote of the work repository, with main pushed and fetched. Returns its directory
+   * (removed with the scenario). After `withServer`.
+   */
+  withRemote(name: string): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'bonsai-server-'));
+    this.extra.push(dir);
+    execFileSync('git', ['-C', dir, 'init', '-q', '--bare', '-b', 'main']);
+    this.h.t.git('remote', 'add', name, dir);
+    this.h.t.git('push', '-q', name, 'main');
+    this.h.t.git('fetch', '-q', name);
+    this.h.repo.state.remotes.push({ name });
+    return dir;
+  }
+
+  /** The colleague changes one line of a file and pushes, to main or to another branch (made from their main). */
+  colleaguePushes(file: string, line: number, text: string, branch = 'main'): void {
+    const git = (...a: string[]) => execFileSync('git', ['-C', this.colleagueDir, ...a], { stdio: 'ignore' });
+    if (branch !== 'main') {
+      try { git('checkout', '-q', branch); } catch { git('checkout', '-q', '-b', branch, 'main'); }
+    }
     const rows = lines(30).split('\n');
     rows[line - 1] = text;
     writeFileSync(path.join(this.colleagueDir, file), rows.join('\n'));
-    const git = (...a: string[]) => execFileSync('git', ['-C', this.colleagueDir, ...a], { stdio: 'ignore' });
     git('commit', '-q', '-am', `colleague changes ${file}`);
-    git('push', '-q', 'origin', 'main');
+    git('push', '-q', 'origin', branch);
+    if (branch !== 'main') git('checkout', '-q', 'main');
   }
 
   /** A local change to one line of a tracked file, not committed. */

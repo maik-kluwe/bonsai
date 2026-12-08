@@ -265,7 +265,8 @@ describe('the pull in two steps', () => {
     await prepare();
     assert.deepEqual(s.fetched, [{ remote: 'origin', prune: true }]);
     assert.deepEqual(info(), [{
-      upstream: 'origin/main', into: 'main', rebase: false, behind: 1, changes: 1, overwritten: ['a.txt'], reapplyConflicts: ['a.txt'],
+      remotes: [{ name: 'origin', branches: ['main'] }], remote: 'origin', branch: 'main', into: 'main', rebase: false,
+      behind: 1, changes: 1, overwritten: ['a.txt'], reapplyConflicts: ['a.txt'],
     }]);
     assert.deepEqual(s.h.t.status(), [' M a.txt'], 'and has not touched the working tree');
   });
@@ -306,6 +307,19 @@ describe('the pull in two steps', () => {
     }
   });
 
+  test('a choice made while the remote is being fetched waits for that fetch, so two never run at once', async () => {
+    let release = () => {};
+    const slow = new Promise<void>(resolve => { release = resolve; });
+    const fetch = s.h.repo.fetch;
+    s.h.repo.fetch = (async (o?: FetchOptions) => { await slow; await (fetch as (x?: FetchOptions) => Promise<void>)(o); }) as typeof fetch;
+    const both = Promise.all([prepare(), prepare()]);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    release();
+    await both;
+    assert.equal(s.fetched.length, 1);
+    assert.equal(info().length, 2, 'both get their answer');
+  });
+
   test('another repository has its own freshness', async () => {
     await prepare();
     const other = new Setup();
@@ -315,25 +329,29 @@ describe('the pull in two steps', () => {
     } finally { other.dispose(); }
   });
 
-  test('without an upstream the user is told, and no dialog opens', async () => {
-    s.h.t.git('checkout', '-q', '-b', 'lonely');
-    s.h.repo.state.HEAD = { name: 'lonely' };
+  test('a detached HEAD, or a repository without a remote, gets a message and no dialog', async () => {
+    s.h.t.git('checkout', '-q', '--detach');
+    await s.h.repo.status();
     await prepare();
-    assert.equal(s.h.ui.errors.length, 1);
-    assert.match(s.h.ui.errors[0], /lonely/);
+    s.h.t.git('checkout', '-q', 'main');
+    await s.h.repo.status();
+    s.h.repo.state.remotes = [];
+    await prepare();
+    assert.equal(s.h.ui.errors.length, 2);
+    assert.match(s.h.ui.errors[0], /No branch is checked out/);
+    assert.match(s.h.ui.errors[1], /no remote/);
     assert.deepEqual(info(), []);
     assert.deepEqual(s.fetched, [], 'nothing was fetched');
   });
 
-  test('an upstream that was deleted on the server is named as such', async () => {
+  test('an upstream that was deleted on the server is named in the dialog, which starts on its remote with no branch', async () => {
     s.h.t.git('push', '-q', '-u', 'origin', 'main:refs/heads/feat');
     s.h.t.git('checkout', '-q', '-b', 'feat', '--track', 'origin/feat');
     s.server('branch', '-D', 'feat');
     s.h.repo.state.HEAD = { name: 'feat' };
     await prepare();
-    assert.equal(s.h.ui.errors.length, 1);
-    assert.match(s.h.ui.errors[0], /origin\/feat/);
-    assert.deepEqual(info(), []);
+    assert.deepEqual(s.h.ui.errors, []);
+    assert.deepEqual(info().map(i => [i.remote, i.branch, i.gone, i.behind]), [['origin', undefined, 'origin/feat', undefined]]);
   });
 
 });

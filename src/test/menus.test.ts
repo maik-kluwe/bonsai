@@ -55,7 +55,7 @@ describe('ref menu', () => {
     assert.deepEqual(msgs(local)[3], { type: 'merge', ref: 'feature' });
     assert.deepEqual(msgs(local)[4], { type: 'rebase', ref: 'feature' });
     const remote = m.ref({ kind: 'remote', name: 'origin/feat/x', hash: 'h', currentBranch: 'main' });
-    assert.deepEqual(msgs(remote)[3], { type: 'pullInto', ref: 'origin/feat/x' });
+    assert.deepEqual(msgs(remote)[3], { type: 'pullPrepare', ref: 'origin/feat/x' }, '"Pull into" opens the pull dialog with that branch');
     assert.deepEqual(msgs(remote)[4], { type: 'merge', ref: 'origin/feat/x' });
   });
 

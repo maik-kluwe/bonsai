@@ -407,7 +407,7 @@ svg .dot.clamped { fill: var(--vscode-editor-background); stroke: currentColor; 
 /* Push dialog */
 .pform { flex: none; display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; padding: 0 12px; }
 .pform select {
-  min-width: 0; padding: 2px 4px; font: inherit;
+  min-width: 0; padding: 2px 4px; font: inherit; text-overflow: ellipsis;
   color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background); border: 1px solid var(--vscode-dropdown-border, var(--border));
 }
 .pchecks { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 6px; }

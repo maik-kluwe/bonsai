@@ -190,7 +190,7 @@
       case 'diff': { const update = local.receive(m, selection.target()); if (update && !update.unchanged) renderDiff(m, update.sameFile); break; }
       case 'recheck': local.load(selection.target()); break;
       case 'pushResult': showPushResult(m.output); break;
-      case 'pullInfo': openPullDlg(m.info); break;
+      case 'pullInfo': if (!m.update) openPullDlg(m.info); else if (pullDialog.receive(m)) showPullDlg(); break;
       case 'conflicts': openConflictDlg(m); break;
       case 'ask': openAskDlg(m.id, m.question); break;
       case 'checkoutInfo': openCoDlg(m.info); break;
@@ -1339,15 +1339,20 @@
   const pullDlg = $('#pulldlg');
   const pullDialog = createPullDialog({ t, esc, post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)) });
 
-  function showPullDlg() {
+  /** How to find a field of the dialog again once it is drawn anew. */
+  const pullField = (/** @type {Element | null} */ el) => (!(el instanceof HTMLElement) || !pullDlg.contains(el) ? ''
+    : el.id ? `#${el.id}` : el.dataset.pullopt ? `[data-pullopt="${el.dataset.pullopt}"]` : el.dataset.pullact ? `[data-pullact="${el.dataset.pullact}"]` : '');
+  /** Draws the dialog anew; the field the user was working with keeps the focus. */
+  function showPullDlg(focus = pullField(document.activeElement)) {
     pullDlg.innerHTML = pullDialog.html();
     pullDlg.hidden = false;
+    if (focus) /** @type {HTMLElement | null} */ (pullDlg.querySelector(focus))?.focus();
   }
   /** The host has fetched and looked at the local changes: the dialog opens with what it found. */
   function openPullDlg(/** @type {any} */ info) {
     pullDialog.open(info);
-    showPullDlg();
-    /** @type {HTMLElement} */ (pullDlg.querySelector('[data-pullact="pull"]')).focus();
+    // Without a branch Pull is off: the list of branches is where to go on
+    showPullDlg(pullDialog.canPull ? '[data-pullact="pull"]' : '#pullbranch');
   }
   function closePullDlg() {
     pullDialog.close();
@@ -1356,10 +1361,11 @@
   }
   pullDlg.addEventListener('change', e => {
     const el = /** @type {HTMLInputElement} */ (e.target);
-    if (!el.dataset.pullopt) return;
-    pullDialog.setOption(el.dataset.pullopt, el.checked);
-    showPullDlg(); // the boxes can move each other and the hint changes with them
-    /** @type {HTMLElement} */ (pullDlg.querySelector(`[data-pullopt="${el.dataset.pullopt}"]`)).focus();
+    // Another remote or branch: the host fetches and looks again, Pull waits for it
+    if (el.id === 'pullremote' || el.id === 'pullbranch') pullDialog.choose(el.id === 'pullremote' ? 'remote' : 'branch', el.value);
+    else if (el.dataset.pullopt) pullDialog.setOption(el.dataset.pullopt, el.checked);
+    else return;
+    showPullDlg(pullField(el)); // the hint changes with the boxes
   });
   pullDlg.addEventListener('click', e => {
     const act = closest(/** @type {HTMLElement} */ (e.target), '[data-pullact]')?.dataset.pullact;

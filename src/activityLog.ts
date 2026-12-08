@@ -72,7 +72,7 @@ export function describeAction(m: ToHost): { title: string; subtitle?: string } 
     case 'fetch': return { title: 'Fetch', subtitle: m.remote };
     // The first half of a pull: it fetches, then waits for the dialog
     case 'pullPrepare': return { title: 'Fetch' };
-    case 'pull': return { title: m.rebase ? 'Pull (rebase)' : 'Pull' };
+    case 'pull': return { title: m.rebase ? 'Pull (rebase)' : 'Pull', subtitle: `${m.remote}/${m.branch} → ${m.into}` };
     case 'push': return { title: m.force ? 'Force push' : 'Push', subtitle: `${m.branch} → ${m.remote}/${m.remoteBranch}` };
     case 'hunk': return { title: `${cap(m.action)} hunk`, subtitle: m.path };
     case 'lines': return { title: `${cap(m.action)} lines`, subtitle: m.path };
@@ -99,7 +99,6 @@ export function describeAction(m: ToHost): { title: string; subtitle?: string } 
     case 'deleteTag': return { title: 'Delete tag', subtitle: m.name };
     case 'pushTag': return { title: 'Push tag', subtitle: m.name };
     case 'fastForward': return { title: 'Fast-forward', subtitle: m.name };
-    case 'pullInto': return { title: 'Pull', subtitle: m.ref };
     case 'stashFiles':
       return { title: `Stash ${files(m.paths.length)}`, subtitle: m.message || (m.paths.length === 1 ? m.paths[0] : undefined) };
     case 'stashAction':

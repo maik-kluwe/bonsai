@@ -419,13 +419,15 @@ export class GitService {
    * the incoming commits change and that have local changes; a rebase for any local change. The files where the changes
    * would conflict on the way back are worked out without touching anything: `stash create` builds the stash commit
    * and leaves it unreferenced, `merge-tree` replays it onto the upstream. If the branches have diverged this reads
-   * the upstream tip, not the merge result, so it is a good guess rather than a promise.
+   * the upstream tip, not the merge result, so it is a good guess rather than a promise. A branch without common
+   * history gets no prediction: Git refuses to merge it, and a rebase replays all of HEAD's commits onto it.
    */
   async pullPreview(upstream: string): Promise<PullPreview> {
     const names = async (args: string[]) => (await this.run(args)).split('\0').filter(Boolean);
     const behind = await this.behind(upstream);
     const local = await names(['diff', '--name-only', '--no-renames', '-z', 'HEAD', '--']);
     if (!behind || !local.length) return { behind, changes: local.length, overwritten: [] };
+    if (!(await this.run(['merge-base', 'HEAD', upstream], undefined, [1])).trim()) return { behind, changes: local.length, overwritten: [] };
     const incoming = new Set(await names(['diff', '--name-only', '--no-renames', '-z', `HEAD...${upstream}`, '--']));
     let reapplyConflicts: string[] | undefined;
     try {
@@ -1033,6 +1035,11 @@ export class GitService {
 
   async lastCommitMessage(): Promise<string> {
     try { return (await this.run(['log', '-1', '--format=%B'])).trim(); } catch { return ''; }
+  }
+
+  /** The checked-out branch as Git sees it right now; undefined at a detached HEAD. */
+  async currentBranch(): Promise<string | undefined> {
+    return (await this.run(['symbolic-ref', '-q', '--short', 'HEAD'], undefined, [1])).trim() || undefined;
   }
 
   async head(): Promise<string | undefined> {

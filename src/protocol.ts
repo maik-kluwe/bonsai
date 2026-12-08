@@ -29,10 +29,14 @@ export type ToHost = RepoStamp & (
   | { type: 'action'; action: 'stash' | 'snapshot' | 'branch' }
   /** From one remote, or from all of them without `remote`; branches that are gone on the server are removed. */
   | { type: 'fetch'; remote?: string }
-  /** The Pull button: the host fetches the upstream, then answers with `pullInfo` for the dialog. */
-  | { type: 'pullPrepare' }
-  /** The dialog's answer: merge or rebase the fetched upstream into the current branch, with local changes stashed and reapplied or not. */
-  | { type: 'pull'; rebase: boolean; stash: boolean }
+  /**
+   * The Pull button and "Pull <upstream>": the host fetches the upstream's remote, then answers with `pullInfo`, which
+   * opens the dialog. "Pull into" names a remote branch such as origin/feat/x as `ref`, which the dialog starts with.
+   * The open dialog sends `source` when the user picks another remote or branch; that answer is an `update`.
+   */
+  | { type: 'pullPrepare'; ref?: string; source?: PullSource }
+  /** The dialog's answer: merge or rebase the fetched remote branch into `into`, with local changes stashed and reapplied or not. */
+  | { type: 'pull'; remote: string; branch: string; into: string; rebase: boolean; stash: boolean }
   | { type: 'push'; branch: string; remote: string; remoteBranch: string; track: boolean; tags: boolean; force: boolean }
   | { type: 'openUrl'; url: string }
   | { type: 'details'; hash: string; stash?: boolean }
@@ -57,8 +61,6 @@ export type ToHost = RepoStamp & (
   | { type: 'pushTag'; name: string }
   /** Moves a local branch that is not checked out to its upstream; Git refuses anything but a fast-forward. */
   | { type: 'fastForward'; name: string }
-  /** Fetches a remote branch, then merges it into the current branch with the usual dialog. */
-  | { type: 'pullInto'; ref: string }
   | { type: 'copy'; text: string }
   /** `hash` pins the stash; `index` and `name` are what the view showed. */
   | { type: 'stashAction'; action: 'apply' | 'drop' | 'rename'; index: number; name: string; hash: string }
@@ -156,8 +158,10 @@ export type ToWebview = RepoStamp & (
   | { type: 'ask'; id: number; question: Question }
   /** What the server said to a push (GitLab's link for a merge request). */
   | { type: 'pushResult'; output: string }
-  /** What the pull dialog shows, once the upstream is fetched. */
-  | { type: 'pullInfo'; info: PullInfo }
+  /** What the pull dialog shows, once the remote is fetched; `update` answers a choice made in the open dialog. */
+  | { type: 'pullInfo'; info: PullInfo; update?: true }
+  /** That choice could not be fetched or read: the dialog stops waiting for it. */
+  | { type: 'pullInfo'; update: true; failed: PullSource }
   /** An operation stopped on conflicts: which files, and what Git printed. */
   | { type: 'conflicts'; files: string[]; output: string }
   /** The sidebar marks the new branch once it is in the data. */
@@ -174,10 +178,18 @@ export interface CheckoutInfo extends CheckoutPreview {
   stash: boolean;
 }
 
-/** What the pull dialog needs: the branches, what the local changes would meet, and whether the user's Git setting is to rebase. */
-export interface PullInfo extends PullPreview {
-  /** A remote branch such as origin/main. */
-  upstream: string;
+/** A remote and the name of a branch on it (main for origin/main); without a branch when none is chosen. */
+export interface PullSource { remote: string; branch?: string }
+
+/**
+ * What the pull dialog needs: the remotes and their branches, the choice, what the local changes would meet (when a
+ * branch is chosen), and whether the user's Git setting is to rebase.
+ */
+export interface PullInfo extends PullSource, Partial<PullPreview> {
+  /** The remotes and the names of their branches, read after the fetch; the host splits the names, as a remote may be called up/stream. */
+  remotes: { name: string; branches: string[] }[];
+  /** The upstream, such as origin/feat, when it was deleted on the server: then no branch is chosen. */
+  gone?: string;
   /** The checked-out branch. */
   into: string;
   /** What the Git settings say; the dialog starts with this when the user has not chosen yet. */
@@ -207,7 +219,7 @@ export function sanitizeLook(v: unknown): LookState {
 
 /** Runtime lists of the message types; `satisfies` makes the compiler fail when a union member is missing here. */
 export const TO_HOST_TYPES = Object.keys({
-  ready: 0, selectRepo: 0, refresh: 0, loadMore: 0, saveLook: 0, action: 0, fetch: 0, pullPrepare: 0, pull: 0, push: 0, openUrl: 0, details: 0, fileDiff: 0, openDiff: 0, checkout: 0, checkoutWith: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0, createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0, pullInto: 0,
+  ready: 0, selectRepo: 0, refresh: 0, loadMore: 0, saveLook: 0, action: 0, fetch: 0, pullPrepare: 0, pull: 0, push: 0, openUrl: 0, details: 0, fileDiff: 0, openDiff: 0, checkout: 0, checkoutWith: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0, createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0,
   copy: 0, stashAction: 0, stashFiles: 0, stage: 0, unstage: 0, discard: 0, openChange: 0, openFile: 0, loadDiff: 0, hunk: 0, lines: 0,
   resolveUsing: 0, mergeEditor: 0, mergeInputs: 0, mergeResolve: 0, mergeAbort: 0, merge: 0, cherryPick: 0, revert: 0, reset: 0, rebase: 0, interactiveRebase: 0, interactiveRebaseOnto: 0, compareLocal: 0, copyCommitInfo: 0, savePatch: 0, rebaseContinue: 0, rebaseSkip: 0, commit: 0, lastMessage: 0, recentMessages: 0, activity: 0, answer: 0,
 } satisfies Record<ToHost['type'], 0>);

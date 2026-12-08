@@ -1,10 +1,10 @@
-import { diffPayload, type ToHost, type ToWebview } from './protocol';
+import { diffPayload, type PullInfo, type ToHost, type ToWebview } from './protocol';
 import { parseDiff } from './diff';
 import { commitDiffRefs } from './diffTargets';
 import { readImages, refSource } from './images';
 import {
   applyHunk, applyLines, discardFiles, runAbort, runAction, runBranchAt, runCheckoutPrepare, runCheckoutWith, runCherryPick, runCommit, runMerge, runNewBranch, runPush,
-  runDeleteBranch, runDeleteRemoteBranch, runDeleteTag, runFastForward, runFetch, runPull, runPullInto, runPullPrepare, runPushTag, runRenameBranch, runSavePatch, runTagAt, runTracking, runRebase, runRebaseContinue, runRebaseSkip, runReset, runRevert, runStashAction, runStashFiles, stageFiles, unstageFiles, type FlowCtx,
+  runDeleteBranch, runDeleteRemoteBranch, runDeleteTag, runFastForward, runFetch, runPull, runPullPrepare, runPushTag, runRenameBranch, runSavePatch, runTagAt, runTracking, runRebase, runRebaseContinue, runRebaseSkip, runReset, runRevert, runStashAction, runStashFiles, stageFiles, unstageFiles, type FlowCtx,
 } from './flows';
 
 /** What a message handler may use: the flow context and a way to answer the webview. */
@@ -52,9 +52,15 @@ export const repoHandlers: { [K in RepoType]: Handler<K> } = {
   action: { run: (m, c) => (m.action === 'branch' ? announceBranch(c, runNewBranch(c)) : runAction(c, m.action)) },
   fetch: { run: (m, c) => runFetch(c, m.remote) },
   pullPrepare: {
-    run: async (_, c) => {
-      const info = await runPullPrepare(c);
-      if (info) c.post({ type: 'pullInfo', info });
+    run: async (m, c) => {
+      let info: PullInfo | undefined;
+      try {
+        info = await runPullPrepare(c, m);
+      } finally {
+        // The open dialog waits for the answer to the user's choice; a failure is not `error` (that is for reads only)
+        if (!info && m.source) c.post({ type: 'pullInfo', update: true, failed: m.source });
+      }
+      if (info) c.post({ type: 'pullInfo', info, ...(m.source && { update: true as const }) });
     },
   },
   pull: { run: (m, c) => runPull(c, m) },
@@ -81,7 +87,6 @@ export const repoHandlers: { [K in RepoType]: Handler<K> } = {
   pushTag: { run: (m, c) => runPushTag(c, m.name) },
   savePatch: { readOnly: true, run: (m, c) => runSavePatch(c, m.hash, m.subject) },
   fastForward: { run: (m, c) => runFastForward(c, m.name) },
-  pullInto: { run: (m, c) => runPullInto(c, m.ref) },
   stashAction: { run: (m, c) => runStashAction(c, m) },
   stashFiles: { run: (m, c) => runStashFiles(c, m.paths, m.message) },
   stage: { run: (m, c) => stageFiles(c, m.paths) },

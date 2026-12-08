@@ -99,6 +99,15 @@ export class WebviewPage {
     el.dispatchEvent(new this.dom.window.Event('input', { bubbles: true }));
   }
 
+  /** Choose an entry of a list (`<select>`), as the user does: the field takes the focus, then the value changes. */
+  select(selector: string, value: string): void {
+    const el = this.$<HTMLSelectElement>(selector);
+    if (![...el.options].some(o => o.value === value)) throw new Error(`${selector} offers no ${value}: ${[...el.options].map(o => o.value).join(', ')}`);
+    el.focus();
+    el.value = value;
+    el.dispatchEvent(new this.dom.window.Event('change', { bubbles: true }));
+  }
+
   key(selector: string, key: string, init: KeyboardEventInit = {}): void {
     this.$(selector).dispatchEvent(new this.dom.window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
   }
