@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 - 2026-12-13
 
 ### Added
-- The list of branches, remotes, tags and stashes is also a view of its own in the Activity Bar. A click shows the branch in the Bonsai tab, a double-click checks it out, and a right-click offers the menu of the sidebar.
+- The list of branches, remotes, tags and stashes is also a view of its own in the Activity Bar. A click shows the branch in the Bonsai tab, a double-click checks it out, and a right-click offers the menu of the sidebar. Dragging a branch onto another does not work in this view yet; the sidebar of the Bonsai tab allows it, but it is hidden while the view is shown.
 - The details of a commit or stash can move into a tab of their own, "Bonsai: Details", with the new button next to the arrow of the details pane, so they can go to another window or monitor; the tab follows the selection in the graph, and "Show here" brings them back.
 - Right-click a line in the diff of Local Changes to open the file in the editor at that line, as Fork's "Reveal Line in VS Code" does. A removed line opens where it stood, and a line of the staged diff lands in the right place even when the file has further unstaged changes.
 
