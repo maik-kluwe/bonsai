@@ -2,6 +2,8 @@ import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { spawnSync } from 'child_process';
 import { Scenario } from './scenario';
+import { WebviewPage } from './dom';
+import type { RevealTarget } from '../protocol';
 
 // README, "Follow the history": the graph with every kind of ref, the details of a commit, the filter and the sidebar.
 
@@ -35,6 +37,13 @@ describe('the graph and the sidebar show every kind of ref', () => {
     assert.match(rows[0], /stash@\{0}.*parked/, 'a stash sits in the graph on the commit it was made on');
     assert.match(rows[1], /✓ ?main.*v1\.0.*main moves on/, 'the current branch is ticked, the tag is on its commit');
     assert.match(rows[2], /feature\/login.*add login/);
+    // A long row of refs is cut at the right edge of its box: the tooltip of the box names them all
+    const refsOf = (i: number) => s.page.$(`.row[data-i="${i}"] .subject .refs`);
+    assert.equal(refsOf(1).title, 'main\nv1.0');
+    assert.equal(refsOf(1).querySelectorAll('.badge-ref').length, 2, 'the badges sit in it');
+    assert.deepEqual([s.page.css('.row .refs').overflow, s.page.css('.row .refs').flexShrink, s.page.css('.row .refs').maxWidth], ['hidden', '0', 'calc(100% - 60px)'],
+      'the box clips and leaves the message some room');
+    assert.equal(s.page.document.querySelector('.row[data-i="3"] .subject .refs'), null, 'a commit without refs has no box');
 
     const side = [...s.page.document.querySelectorAll('#refs .gtitle, #refs .frow, #refs .ref')].map(e => (e.textContent ?? '').trim());
     assert.deepEqual(side, ['Branches', 'feature', 'login', '✓main', 'Remotes', 'Tags', 'v1.0', 'Stashes', 'parked'],
@@ -47,6 +56,31 @@ describe('the graph and the sidebar show every kind of ref', () => {
     await s.type('#ref-filter', 'login');
     const side = [...s.page.document.querySelectorAll('#refs .gtitle, #refs .ref')].map(e => (e.textContent ?? '').trim());
     assert.deepEqual(side, ['Branches', 'login']);
+  });
+});
+
+describe('the folders of the current branch', () => {
+  test('open on the way to it, a folder the user closed stays closed, and a checkout opens the way to the new one', async () => {
+    s = new Scenario();
+    const { t } = s.h;
+    t.write('a.txt', 'one\n'); t.commit('first commit');
+    t.git('branch', 'fix/y');
+    t.git('checkout', '-q', '-b', 'feat/x');
+    await s.h.repo.status();
+    await s.open();
+    await s.click('#refresh');
+    const open = (key: string) => !s.page.$(`#refs .frow[data-key="${key}"]`).parentElement?.classList.contains('collapsed');
+    assert.deepEqual([open('Branches/feat'), open('Branches/fix')], [true, false], 'only the way to feat/x is open');
+
+    await s.click('#refs .frow[data-key="Branches/feat"]');
+    await s.click('#refresh');
+    assert.equal(open('Branches/feat'), false, 'closed by hand, it stays closed on a refresh');
+
+    s.page.$('#refs .ref[data-name="fix/y"]').dispatchEvent(new s.page.dom.window.MouseEvent('dblclick', { bubbles: true }));
+    await s.settle();
+    assert.equal(s.h.t.git('branch', '--show-current').trim(), 'fix/y');
+    assert.deepEqual([open('Branches/feat'), open('Branches/fix')], [false, true], 'the checkout opens the way to fix/y');
+    assert.deepEqual(s.page.errors, []);
   });
 });
 
@@ -103,6 +137,55 @@ describe('a reload of the page, as when the tab moves to another window', () => 
     assert.equal(s.page.$('#changes-view').hidden, false, 'Local Changes again');
     assert.equal(s.page.$('#graph-view').hidden, true);
     assert.equal(s.page.$<HTMLInputElement>('#c-subject').value, '', 'the draft is gone with the commit');
+  });
+});
+
+describe('a reveal from a list of the refs', () => {
+  const hash = (ref: string) => s.h.t.git('rev-parse', ref).trim();
+  const selectedRow = () => s.page.document.querySelector('.row.selected')?.textContent ?? '';
+  /** The host forwards what a list of the refs asked for; the view's requests that follow are answered. */
+  const reveal = async (target: RevealTarget) => { s.page.send({ type: 'reveal', target, root: s.h.t.dir }); await s.settle(); };
+
+  test('selects the commit of the ref as a click in the sidebar does, and switches between Local Changes and the commits', async () => {
+    await repoWithEverything();
+    await s.click('.nav-item[data-view="changes"]');
+    await reveal({ kind: 'ref', refKind: 'head', name: 'feature/login', hash: hash('feature/login') });
+    assert.equal(s.page.$('#graph-view').hidden, false, 'the commit list is shown');
+    assert.match(selectedRow(), /add login/);
+    assert.equal(s.page.sentOf('details').at(-1)?.hash, hash('feature/login'), 'its details are asked for');
+    assert.equal(s.page.$('#refs .ref.sel').dataset.name, 'feature/login', 'marked in the sidebar');
+
+    await reveal({ kind: 'ref', refKind: 'tag', name: 'v1.0', hash: hash('v1.0') });
+    assert.match(selectedRow(), /main moves on/, 'the commit of the tag');
+    await reveal({ kind: 'ref', refKind: 'stash', name: 'parked', hash: hash('stash@{0}') });
+    assert.match(selectedRow(), /parked/, 'the stash row');
+
+    await reveal({ kind: 'view', view: 'changes' });
+    assert.equal(s.page.$('#changes-view').hidden, false, 'Local Changes');
+    assert.equal(s.page.$('#graph-view').hidden, true);
+    assert.ok(s.page.$('.nav-item[data-view="changes"]').classList.contains('active'));
+    await reveal({ kind: 'view', view: 'graph' });
+    assert.equal(s.page.$('#graph-view').hidden, false, 'the commits again');
+    assert.deepEqual(s.page.errors, []);
+  });
+
+  test('that arrives before the first data packet waits for it', async () => {
+    await repoWithEverything();
+    const packet = s.h.posted.filter(m => m.type === 'data').at(-1)!;
+    const page = new WebviewPage(() => {});
+    try {
+      page.send({ type: 'repos', repos: [{ root: s.h.t.dir, name: 'r' }], selected: s.h.t.dir });
+      page.send({ type: 'reveal', target: { kind: 'ref', refKind: 'head', name: 'feature/login', hash: hash('feature/login') }, root: s.h.t.dir });
+      assert.equal(page.document.querySelector('.row.selected'), null, 'nothing to select yet');
+      page.send({ ...packet, root: s.h.t.dir });
+      assert.match(page.document.querySelector('.row.selected')?.textContent ?? '', /add login/, 'selected with the data');
+      page.send({ ...packet, root: s.h.t.dir });
+      page.send({ type: 'reveal', target: { kind: 'view', view: 'changes' }, root: s.h.t.dir });
+      assert.equal(page.$('#changes-view').hidden, false, 'with data there, at once');
+      assert.deepEqual(page.errors, []);
+    } finally {
+      page.close();
+    }
   });
 });
 

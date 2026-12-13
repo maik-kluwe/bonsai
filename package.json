@@ -37,7 +37,9 @@
   ],
   "main": "./out/extension.js",
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onWebviewPanel:bonsai",
+    "onWebviewPanel:bonsai.details"
   ],
   "extensionDependencies": [
     "vscode.git"
@@ -51,6 +53,24 @@
         "icon": "$(git-merge)"
       }
     ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "bonsai",
+          "title": "Bonsai",
+          "icon": "media/activitybar.svg"
+        }
+      ]
+    },
+    "views": {
+      "bonsai": [
+        {
+          "type": "webview",
+          "id": "bonsai.refs",
+          "name": "%view.refs%"
+        }
+      ]
+    },
     "menus": {
       "scm/title": [
         {

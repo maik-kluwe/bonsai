@@ -15,17 +15,19 @@ With several repositories in the workspace, Bonsai starts with the one of the fi
 
 ### Follow the history
 
-The graph shows every branch, remote branch, tag and stash in one view. Click a commit to see its changed files and diffs; the arrow at the right of the tabs folds that pane down to its tab row and back. Type in the filter box to find a commit by its message, author or hash: older commits load as you search, and Enter jumps to the next match.
+The graph shows every branch, remote branch, tag and stash in one view. Click a commit to see its changed files and diffs; the arrow at the right of the tabs folds that pane down to its tab row and back. The button next to the arrow moves the details into a tab of their own, "Bonsai: Details", which you can drag to another window or monitor; it follows the commit you select, and "Show here" brings the details back under the graph. Type in the filter box to find a commit by its message, author or hash: older commits load as you search, and Enter jumps to the next match.
 
 A remote branch carries the logo of its service (GitHub, GitLab, Bitbucket, Gitea or Codeberg, told by the host name), or a cloud.
 
-The sidebar lists branches, remotes, tags and stashes as folders, so `feature/login` sits inside `feature`. Right-click almost anything for what you can do with it.
+The sidebar lists branches, remotes, tags and stashes as folders, so `feature/login` sits inside `feature`. The folders on the way to the current branch open by themselves. Right-click almost anything for what you can do with it.
+
+The same list is also a view of its own: click the Bonsai icon in the Activity Bar. A click on a branch shows it in the Bonsai tab (opening the tab if it is closed), a double-click checks it out, and a right-click offers the menu of the sidebar. Questions and windows of these actions appear in the Bonsai tab. While the view can be seen, the Bonsai tab hides its own sidebar and uses the room for the graph.
 
 ### Stage exactly what you want
 
 ![The Local Changes view with unstaged and staged files, a diff with hunk buttons and the commit box](images/changes.png)
 
-Open **Local Changes** to see unstaged and staged files next to the diff. Stage or discard a whole file, one hunk, or only the lines you selected: click a line, or drag over several. Then write your message below and commit, or tick **Amend** to change the last commit.
+Open **Local Changes** to see unstaged and staged files next to the diff. Stage or discard a whole file, one hunk, or only the lines you selected: click a line, or drag over several. Right-click a line to open the file in the editor right there. Then write your message below and commit, or tick **Amend** to change the last commit.
 
 ### Resolve conflicts
 

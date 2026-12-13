@@ -136,6 +136,52 @@ describe('nav: refs', () => {
     assert.equal(nav.folderOpen('Remotes/origin'), true);
   });
 
+  test('the folders up to the current branch open with the first packet and on every switch, not on a refresh', () => {
+    const { nav, saves } = setup();
+    nav.receive(packet([], { currentBranch: 'feat/x' }));
+    assert.equal(nav.folderOpen('Branches/feat'), true);
+    assert.equal(nav.folderOpen('Branches/fix'), false);
+    assert.deepEqual(saves[saves.length - 1], { collapsed: ['Tags'], expanded: ['Branches/feat'] });
+    nav.toggle('folder', 'Branches/feat'); // closed by the user
+    nav.receive(packet([], { currentBranch: 'feat/x' })); // refresh or fetch
+    assert.equal(nav.folderOpen('Branches/feat'), false, 'a folder the user closed stays closed');
+    nav.receive(packet([], { currentBranch: 'fix/deep/y' }));
+    assert.equal(nav.folderOpen('Branches/fix'), true);
+    assert.equal(nav.folderOpen('Branches/fix/deep'), true, 'nested folders open too');
+    assert.equal(nav.folderOpen('Branches/feat'), false, 'the old way is left as it is');
+    nav.receive(packet([], { currentBranch: 'feat/x' }));
+    assert.equal(nav.folderOpen('Branches/feat'), true, 'back to feat/x is a switch again');
+  });
+
+  test('a closed group Branches stays closed; its folders open all the same', () => {
+    const { nav } = setup({ collapsed: ['Branches'] });
+    nav.receive(packet([], { currentBranch: 'feat/x' }));
+    assert.equal(nav.groupOpen('Branches'), false);
+    assert.equal(nav.folderOpen('Branches/feat'), true);
+  });
+
+  test('a detached HEAD or a branch without a folder opens nothing; leaving the detached HEAD does', () => {
+    const { nav, saves } = setup();
+    nav.receive(packet([]));
+    nav.receive(packet([], { currentBranch: 'main' }));
+    assert.deepEqual(saves, []);
+    nav.receive(packet([], { currentBranch: 'feat/x' }));
+    nav.toggle('folder', 'Branches/feat');
+    nav.receive(packet([])); // detached
+    assert.equal(nav.folderOpen('Branches/feat'), false);
+    nav.receive(packet([], { currentBranch: 'feat/x' }));
+    assert.equal(nav.folderOpen('Branches/feat'), true);
+  });
+
+  test('another repository opens the way to its current branch again, even one of the same name', () => {
+    const { nav } = setup();
+    nav.receive(packet([], { currentBranch: 'feat/x' }));
+    nav.toggle('folder', 'Branches/feat');
+    nav.forget();
+    nav.receive(packet([], { currentBranch: 'feat/x' }));
+    assert.equal(nav.folderOpen('Branches/feat'), true);
+  });
+
   test('while filtering everything is open and clicks change nothing', () => {
     const { nav, saves } = setup();
     nav.setRefFilter('x');

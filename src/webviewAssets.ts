@@ -4,7 +4,21 @@
  */
 export const MAIN_SCRIPTS = [
   'lanes.js', 'mergeresolve.js', 'selection.js', 'commitbox.js', 'menus.js', 'linesel.js', 'avatar.js', 'activity.js',
-  'mergebar.js', 'look.js', 'details.js', 'localdiff.js', 'mergedialog.js', 'stashdialog.js', 'pushdialog.js', 'pulldialog.js', 'fetchdialog.js', 'conflictdialog.js', 'askdialog.js', 'checkoutdialog.js', 'nav.js', 'icons.js', 'imagediff.js', 'diffhtml.js', 'mergehtml.js', 'main.js',
+  'mergebar.js', 'look.js', 'details.js', 'detailspane.js', 'localdiff.js', 'mergedialog.js', 'stashdialog.js', 'pushdialog.js', 'pulldialog.js', 'fetchdialog.js', 'conflictdialog.js', 'askdialog.js', 'checkoutdialog.js', 'reftree.js', 'nav.js', 'icons.js', 'imagediff.js', 'diffhtml.js', 'mergehtml.js', 'main.js',
+] as const;
+
+/**
+ * Scripts of the view of the refs in the Activity Bar (refsView.ts): the tree, the menus and what they need (icons,
+ * `esc` of diffhtml.js), refsview.js last.
+ */
+export const REFS_SCRIPTS = ['icons.js', 'diffhtml.js', 'menus.js', 'reftree.js', 'refsview.js'] as const;
+
+/**
+ * Scripts of the details tab (detailsPanel.ts): the pane of the graph view (detailspane.js, details.js) and what it
+ * draws with, detailsview.js last.
+ */
+export const DETAILS_SCRIPTS = [
+  'icons.js', 'diffhtml.js', 'linesel.js', 'imagediff.js', 'avatar.js', 'look.js', 'details.js', 'menus.js', 'detailspane.js', 'detailsview.js',
 ] as const;
 
 /** Scripts of the rebase dialog (rebasePanel.ts). */

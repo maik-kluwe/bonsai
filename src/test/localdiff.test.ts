@@ -2,10 +2,11 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 
 interface Diff { path: string; staged: boolean; hunks?: unknown; untracked?: boolean; conflict?: boolean }
-const { createLocalDiff, diffUpdate, lineAction }: {
+const { createLocalDiff, diffUpdate, lineAction, lineToOpen }: {
   createLocalDiff(deps: { post: (m: any) => void; look: any; lineSel: any }): any;
   diffUpdate(shown: Diff | null, incoming: Diff, selected: { path: string; staged: boolean } | null | undefined): { stale: boolean; sameFile: boolean; same: boolean; unchanged: boolean };
   lineAction(diff: Diff, status: string): null | 'stage' | 'unstage';
+  lineToOpen(hunk: { header: string; lines: { t: string; text: string; o?: number; n?: number }[] }, line: number): number | null;
 } = require('../../media/localdiff.js');
 const { createLook }: { createLook(post: (m: any) => void): any } = require('../../media/look.js');
 const { createLineSelection }: { createLineSelection(): any } = require('../../media/linesel.js');
@@ -142,6 +143,14 @@ describe('createLocalDiff: staging', () => {
     assert.equal(sent[0].context, 3);
   });
 
+  test('the only hunk of an untracked file stages or discards the whole file, as the file menu does', () => {
+    const { local, sent } = setup();
+    local.receive(answer({ untracked: true }), target);
+    local.hunk(0, 'stage');
+    local.hunk(0, 'discard');
+    assert.deepEqual(sent, [{ type: 'stage', paths: ['a.txt'] }, { type: 'discard', paths: ['a.txt'] }]);
+  });
+
   test('marked lines go with their hunk and are cleared afterwards', () => {
     const { local, lineSel, sent } = setup();
     local.receive(answer(), target);
@@ -197,5 +206,69 @@ describe('createLocalDiff: header buttons and conflicts', () => {
     assert.equal(local.picked('a').ours, false);
     assert.deepEqual(local.picked('b'), { path: 'b', theirs: true, ours: true });
     assert.equal(local.picked('a').ours, true);
+  });
+});
+
+describe('lineToOpen', () => {
+  // @@ -4,6 +4,5 @@: context 4, removed 5, added 5, context 6, removed 7 and 8, context 9 … as parseDiff numbers them
+  const hunk = {
+    header: '@@ -4,6 +4,5 @@',
+    lines: [
+      { t: ' ', text: 'four', o: 4, n: 4 }, { t: '-', text: 'five', o: 5 }, { t: '+', text: 'FIVE', n: 5 },
+      { t: ' ', text: 'six', o: 6, n: 6 }, { t: '-', text: 'seven', o: 7 }, { t: '-', text: 'eight', o: 8 }, { t: ' ', text: 'nine', o: 9, n: 7 },
+    ],
+  };
+
+  test('a context or added line opens at its number in the new file', () => {
+    assert.equal(lineToOpen(hunk, 0), 4, 'context');
+    assert.equal(lineToOpen(hunk, 2), 5, 'added');
+    assert.equal(lineToOpen(hunk, 6), 7, 'context after removals');
+  });
+
+  test('a removed line opens where it stood: at the next line of the hunk that is still there', () => {
+    assert.equal(lineToOpen(hunk, 1), 5);
+    assert.equal(lineToOpen(hunk, 4), 7, 'past a further removed line');
+  });
+
+  test('a removed line at the end of the hunk opens at the line before it', () => {
+    const end = { header: '@@ -9,3 +9,1 @@', lines: [{ t: ' ', text: 'nine', o: 9, n: 9 }, { t: '-', text: 'ten', o: 10 }, { t: '-', text: 'eleven', o: 11 }] };
+    assert.equal(lineToOpen(end, 2), 9);
+  });
+
+  test('without any line left in the hunk: after the line its header names, so line 1 when the file is empty now', () => {
+    const gone = { header: '@@ -1,2 +0,0 @@', lines: [{ t: '-', text: 'a', o: 1 }, { t: '-', text: 'b', o: 2 }] };
+    assert.equal(lineToOpen(gone, 1), 1, 'empty file');
+    const zeroContext = { header: '@@ -12,2 +11,0 @@', lines: [{ t: '-', text: 'a', o: 12 }, { t: '-', text: 'b', o: 13 }] };
+    assert.equal(lineToOpen(zeroContext, 0), 12, 'no context lines around it');
+  });
+
+  test('"No newline at end of file" and lines that are not there have no place', () => {
+    const meta = { header: '@@ -1 +1 @@', lines: [{ t: '-', text: 'a', o: 1 }, { t: '\\', text: '\\ No newline at end of file' }, { t: '+', text: 'b', n: 1 }] };
+    assert.equal(lineToOpen(meta, 1), null);
+    assert.equal(lineToOpen(meta, 9), null);
+  });
+});
+
+describe('createLocalDiff: open at a line', () => {
+  const lines = [{ t: ' ', text: 'x', o: 1, n: 1 }, { t: '-', text: 'old', o: 2 }, { t: '+', text: 'new', n: 2 }];
+
+  test('names the file, the line and the side of the diff on screen', () => {
+    const { local } = setup();
+    assert.equal(local.openAt(0, 0, 'M'), null, 'nothing on screen');
+    local.receive(answer({ hunks: [{ header: '@@ -1,2 +1,2 @@', lines }] }), target);
+    assert.deepEqual(local.openAt(0, 1, 'M'), { path: 'a.txt', line: 2, staged: false });
+    local.receive(answer({ staged: true, hunks: [{ header: '@@ -1,2 +1,2 @@', lines }] }), { path: 'a.txt', staged: true });
+    assert.deepEqual(local.openAt(0, 0, 'M'), { path: 'a.txt', line: 1, staged: true });
+  });
+
+  test('nothing for a deleted file, a conflict, a binary or a missing file', () => {
+    const { local } = setup();
+    local.receive(answer({ hunks: [{ header: '@@ -1,2 +1,2 @@', lines }] }), target);
+    assert.equal(local.openAt(0, 0, 'D'), null, 'deleted');
+    for (const extra of [{ conflict: true }, { binary: true, hunks: [] }, { missing: true }]) {
+      const { local: other } = setup();
+      other.receive(answer({ hunks: [{ header: '@@ -1,2 +1,2 @@', lines }], ...extra }), target);
+      assert.equal(other.openAt(0, 0, 'M'), null, JSON.stringify(extra));
+    }
   });
 });

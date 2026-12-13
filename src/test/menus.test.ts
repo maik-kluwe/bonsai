@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readFileSync } from 'fs';
 import * as path from 'path';
-import { TO_HOST_TYPES } from '../protocol';
+import { REFS_TO_HOST_TYPES, TO_HOST_TYPES } from '../protocol';
 
 type Item = { label: string; msg?: { type: string; [k: string]: unknown }; ui?: { name: string; arg: string | string[] } } | { head: string } | null;
 type Sel = { path: string; conflict: boolean };
@@ -13,6 +13,7 @@ interface Menus {
   checkoutChoices(refs: string[]): Item[];
   detailFile(c: { hash: string; parent?: string; file: { status: string; path: string; oldPath?: string; base?: string; target?: string } }): Item[];
   changes(c: { which: 'staged' | 'unstaged'; selected: Sel[]; currentBranch?: string; theirs?: string; operation?: boolean }): Item[];
+  diffLine(c: { path: string; line: number; staged: boolean }): Item[];
   stashDropdown(c: { stashes: { name: string; label: string; index: number }[] }): Item[];
   recentMessages(c: { messages: { subject: string; message: string }[] }): Item[];
 }
@@ -241,6 +242,18 @@ describe('changes menu', () => {
   });
 });
 
+describe('diff line menu', () => {
+  test('opens the file at the line; a line of the staged diff says so, for the host to find it in the working copy', () => {
+    const items = m.diffLine({ path: 'src/a.txt', line: 12, staged: false });
+    assert.deepEqual(labels(items), ['openAtLine:12']);
+    assert.deepEqual(msgs(items), [{ type: 'openFile', path: 'src/a.txt', line: 12 }]);
+    const staged = m.diffLine({ path: 'a.txt', line: 3, staged: true });
+    assert.deepEqual(msgs(staged), [{ type: 'openFile', path: 'a.txt', line: 3, staged: true }]);
+    // 3 counts in the index; the host finds the line in the working copy, so the entry names no number it may not land on
+    assert.deepEqual(labels(staged), ['openAtThisLine']);
+  });
+});
+
 describe('stash dropdown', () => {
   const st = (index: number, name: string, label = name.replace(/^On main: /, '')) => ({ index, name, label });
 
@@ -279,12 +292,39 @@ describe('contract with src/protocol.ts and main.js', () => {
       ...['head', 'remote', 'tag', 'stash'].map(kind => m.ref({ kind, name: 'origin/x', hash: 'h', index: 0, currentBranch: 'main' })),
       m.commit({ hash: 'h', subject: 's', branches: ['a'], parents: ['p'], head: 'other', currentBranch: 'main' }),
       m.detailFile({ hash: 'h', file: { status: 'M', path: 'p' } }),
+      m.diffLine({ path: 'p', line: 1, staged: true }),
       ...(['staged', 'unstaged'] as const).flatMap(which => [sel(false), sel(true), sel(false, true), sel(true, true)].map(selected => m.changes({ which, selected }))),
       m.stashDropdown({ stashes: [{ index: 0, name: 'n', label: 'l' }] }),
     ];
     const types = new Set(all.flatMap(msgs).map(x => x.type));
     assert.ok(types.size >= 8, `only ${types.size} message types exercised`);
     for (const type of types) assert.ok(TO_HOST_TYPES.includes(type), `${type} is not in ToHost`);
+  });
+
+  test('a list of the refs may send everything the menus of its refs send (REFS_TO_HOST_TYPES)', () => {
+    const drop = (m as unknown as { dropBranch(c: unknown): Item[] }).dropBranch;
+    const remotes = ['origin'];
+    const all: Item[][] = [
+      m.stash({ index: 0, name: 'n' }),
+      // The checked-out branch with an upstream it is behind (Pull), another one only behind (Fast-forward), one ahead, one gone
+      m.ref({ kind: 'head', name: 'main', hash: 'h', currentBranch: 'main', upstream: 'origin/main', behind: 1 }),
+      m.ref({ kind: 'head', name: 'feat/x', hash: 'h', currentBranch: 'main', upstream: 'origin/feat/x', behind: 2 }),
+      m.ref({ kind: 'head', name: 'feat/y', hash: 'h', currentBranch: 'main', upstream: 'origin/feat/y', ahead: 1 }),
+      m.ref({ kind: 'head', name: 'old', hash: 'h', currentBranch: 'main', upstream: 'origin/old', gone: true }),
+      m.ref({ kind: 'head', name: 'plain', hash: 'h' }),
+      ...[undefined, 'main'].flatMap(currentBranch => [
+        m.ref({ kind: 'remote', name: 'origin/feat/x', hash: 'h', currentBranch, remotes } as Parameters<Menus['ref']>[0]),
+        m.ref({ kind: 'tag', name: 'v1', hash: 'h', currentBranch }),
+        m.ref({ kind: 'stash', name: 'parked', hash: 'h', index: 0, currentBranch }),
+      ]),
+      drop({ source: { kind: 'head', name: 'feat/x' }, target: { kind: 'head', name: 'main' }, currentBranch: 'main' }),
+      drop({ source: { kind: 'head', name: 'main' }, target: { kind: 'remote', name: 'origin/feat/x' }, currentBranch: 'main' }),
+    ];
+    const types = new Set(all.flatMap(msgs).map(x => x.type));
+    // So that the examples above stay complete: each of these comes from at least one of them
+    for (const type of ['checkout', 'createBranchAt', 'createTagAt', 'pullPrepare', 'fastForward', 'pushTag', 'merge', 'rebase', 'interactiveRebaseOnto',
+      'setTracking', 'renameBranch', 'deleteBranch', 'deleteRemoteBranch', 'deleteTag', 'copy', 'stashAction']) assert.ok(types.has(type), `${type} not exercised`);
+    for (const type of types) assert.ok(REFS_TO_HOST_TYPES.includes(type as never), `${type} is not in REFS_TO_HOST_TYPES`);
   });
 
   test('every webview action a menu produces is implemented in main.js', () => {
@@ -324,11 +364,13 @@ describe('dropBranch', () => {
 
 describe('drag and drop wiring', () => {
   const js = require('fs').readFileSync(require('path').join(__dirname, '../../media/main.js'), 'utf8') as string;
+  /** The sidebar's tree and the rule what can be dragged live in their own file. */
+  const tree = require('fs').readFileSync(require('path').join(__dirname, '../../media/reftree.js'), 'utf8') as string;
 
   test('only branches are draggable: sidebar entries and graph badges', () => {
-    assert.match(js, /kind === 'head' \|\| kind === 'remote' \? 'draggable="true"'/);
+    assert.match(tree, /kind === 'head' \|\| kind === 'remote' \? 'draggable="true"'/);
     assert.match(js, /data-kind="\$\{r\.kind\}" data-name="\$\{esc\(r\.name\)\}" \$\{draggable\(r\.kind\)\}/);
-    assert.match(js, /title="\$\{esc\(tip\)\}" \$\{draggable\(r\.kind\)\}/);
+    assert.match(tree, /title="\$\{esc\(tip\)\}" \$\{draggable\(r\.kind\)\}/);
   });
 
   test('a drop is accepted only where the menu has items, and opens that menu', () => {

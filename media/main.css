@@ -106,6 +106,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .splitter { width: 4px; flex: none; cursor: col-resize; border-left: 1px solid var(--border); }
 .splitter:hover, .hsplitter:hover { background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder)); }
 #center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+/* The view of the refs is visible (`refsView`): it shows the same as the sidebar, which goes with its splitter */
+body.refs-elsewhere #sidebar, body.refs-elsewhere .splitter { display: none; }
 #list { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; outline: none; }
 #rows { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
 .hsplitter { height: 4px; flex: none; cursor: row-resize; border-top: 1px solid var(--border); }
@@ -189,6 +191,13 @@ main { flex: 1; display: flex; min-height: 0; }
 .ref.current .ab { font-weight: 700; opacity: 1; }
 .ref.current .ab .ic { stroke-width: 2.2; }
 .ref .ab .ic { width: 12px; height: 12px; stroke-width: 1.8; vertical-align: 0; }
+/* The view of the refs in the Activity Bar (media/refsview.js): the sidebar above on a page of its own */
+body.refsview { background: var(--vscode-sideBar-background); }
+/* The details tab (media/detailsview.js): the pane under the list of the graph view on a page of its own, as tall as the page */
+body.detailsview #details { flex: 1; height: auto; min-height: 0; }
+/* A narrow tab keeps the details of the commit readable: they get a width of their own and the files the rest */
+body.detailsview #details .meta { flex: none; width: clamp(260px, 36%, 460px); }
+body.detailsview #details .files.wide { flex: 1; width: auto; min-width: 0; }
 /* The warning triangle in the lower right corner of a branch icon, as in Fork */
 .gone { position: relative; display: inline-block; }
 .gone-tri { position: absolute; right: -4px; bottom: -1px; width: 9px; height: 8px; }
@@ -255,6 +264,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .row .author .an { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .subject { display: flex; align-items: center; gap: 4px; padding-left: 4px; min-width: 0; flex: 1; }
 .row .msg { overflow: hidden; text-overflow: ellipsis; }
+/* The badges of a commit: as wide as they are, but they leave the message 60 px and are cut beyond (the title names them all) */
+.row .refs { flex: none; display: flex; align-items: center; gap: 4px; max-width: calc(100% - 60px); overflow: hidden; }
 
 .badge-ref {
   flex: none;
@@ -364,11 +375,13 @@ svg .dot.clamped { fill: var(--vscode-editor-background); stroke: currentColor; 
 #diff { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #diff.empty { align-items: center; justify-content: center; color: var(--muted); }
 .dhead {
-  flex: none; display: flex; align-items: center; gap: 6px;
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px;
   padding: 4px 8px 4px 12px; min-height: 29px;
   background: var(--vscode-sideBar-background); border-bottom: 1px solid var(--border);
 }
-.dhead .fname { font-weight: 600; }
+.dhead .fname { font-weight: 600; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dhead .fdir { flex: 0 1 auto; min-width: 0; }
+.dhead button { flex: none; }
 .dhead .fdir { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dhead .tag { font-size: var(--fs-xs); text-transform: uppercase; padding: 0 5px; border-radius: 3px; border: 1px solid var(--border); color: var(--muted); }
 .dhead .grow, .hhead .grow { flex: 1; }
@@ -413,6 +426,9 @@ svg .dot.clamped { fill: var(--vscode-editor-background); stroke: currentColor; 
 .pchecks { display: flex; flex-direction: column; gap: 4px; padding: 2px 0 6px; }
 .pcheck { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .pnote { color: var(--muted); }
+/* "Loading…" and the hint under the boxes come and go: centred, the pull dialog would jump with its height, so it hangs from a fixed top */
+#pulldlg { align-items: flex-start; }
+#pulldlg .sdlg { margin-top: 15vh; }
 /* Conflict dialog: the files first, what Git printed only when asked for */
 .cfiles { flex: none; max-height: 30vh; overflow: auto; margin: 0 12px 8px; padding: 4px 8px; list-style: none; border: 1px solid var(--border); background: var(--vscode-sideBar-background); font-family: var(--vscode-editor-font-family); }
 .cfiles li { padding: 1px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -695,8 +711,11 @@ button.primary:disabled { opacity: 0.5; cursor: default; }
 .dtabs button:disabled { opacity: 0.4; cursor: default; }
 .dtabs button:disabled:hover { color: var(--muted); }
 .dtabs .grow { flex: 1; }
-.dtabs .dnote { color: var(--muted); font-size: var(--fs-sm); padding: 0 10px; }
-.dtabs .dtoggle { padding: 4px 6px; display: flex; align-items: center; }
+.dtabs button { flex: none; white-space: nowrap; }
+.dtabs button[data-tab] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* One line, cut with an ellipsis in a narrow pane (the whole note is its title) before the tabs get narrower; the buttons keep their size */
+.dtabs .dnote { flex: 0 100 auto; color: var(--muted); font-size: var(--fs-sm); padding: 0 10px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dtabs .dtoggle, .dtabs .dtool { padding: 4px 6px; display: flex; align-items: center; }
 #details.off .dtoggle svg { transform: rotate(180deg); }
 .dpane { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 #details .files.flist { width: 32%; min-width: 220px; flex: none; border-right: 1px solid var(--border); }
@@ -705,6 +724,18 @@ button.primary:disabled { opacity: 0.5; cursor: default; }
 .ctool { flex: none; display: flex; align-items: center; gap: 0; padding: 1px 6px; border-bottom: 1px solid var(--border); background: var(--vscode-sideBar-background); }
 .ctool .cname { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ctool .grow { flex: 1; }
+/* Tips of the diff toolbars, beside the button in its own row: a native one (title) drops below the pointer, onto the
+   buttons of the first hunk. They show after the delay of a native tip. */
+.dhead button[data-tip], .ctool button[data-tip] { position: relative; }
+.dhead button[data-tip]::after, .ctool button[data-tip]::after {
+  content: attr(data-tip); position: absolute; right: calc(100% + 4px); top: 50%; transform: translateY(-50%); z-index: 5;
+  padding: 2px 6px; white-space: nowrap; pointer-events: none; visibility: hidden; opacity: 0;
+  font-family: var(--vscode-font-family); font-size: var(--fs-sm); font-weight: normal;
+  color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+  background: var(--vscode-editorHoverWidget-background, var(--vscode-editor-background));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--border)); border-radius: 3px;
+}
+.dhead button[data-tip]:hover::after, .ctool button[data-tip]:hover::after { visibility: visible; opacity: 1; transition: visibility 0s 0.5s, opacity 0.1s 0.5s; }
 .dhead button.lk, .ctool button.lk { display: inline-flex; padding: 2px 3px; border: none; border-radius: 3px; background: transparent; color: var(--vscode-foreground); font-size: 13px; cursor: pointer; }
 .dhead button.lk:hover:not(:disabled), .ctool button.lk:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground); }
 .dhead button.lk.on, .ctool button.lk.on { background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); color: var(--vscode-focusBorder); }

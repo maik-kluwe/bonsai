@@ -49,6 +49,8 @@
     ctxMore: svg('<path d="M2 8h3.5M3.75 6.25v3.5M8 4h6M8 8h6M8 12h6"/>'),
     ctxAll: svg('<path d="M4 3v10M2 5l2-2 2 2M2 11l2 2 2-2M8 4h6M8 8h6M8 12h6"/>'),
     chevDown: svg('<path d="M4 6l4 4 4-4"/>'),
+    // A window with an arrow out of it: into a tab of its own
+    detach: svg('<path d="M9 2.5h4.5V7M13.5 2.5 8 8M11.5 9.5v3.3a.7.7 0 0 1-.7.7H3.2a.7.7 0 0 1-.7-.7V5.2a.7.7 0 0 1 .7-.7h3.3"/>'),
   };
 
   const api = { ICONS, PROVIDERS };

@@ -13,6 +13,7 @@ import {
   pushArgs, type PushOptions,
 } from './operations';
 import type { Repository } from './git';
+import { parseDiff, worktreeLine } from './diff';
 import { LABEL_BASE, LABEL_OURS, LABEL_THEIRS, parseMergeFile, type ParsedMerge } from './merge';
 import { isInside } from './paths';
 import { t } from './i18n';
@@ -293,6 +294,18 @@ export class GitService {
    */
   diffPatch(path: string, staged: boolean, untracked: boolean, context?: number): Promise<Buffer> {
     return this.git.runBytes(localDiffArgs(path, staged, untracked, context, true), untracked ? [1] : []);
+  }
+
+  /**
+   * Where line `line` of the staged file (in the index) is in the working copy, after the unstaged changes (`worktreeLine`).
+   * Should Git fail, the number stays as it is: it is only where the cursor goes.
+   */
+  async worktreeLine(path: string, line: number): Promise<number> {
+    try {
+      return worktreeLine(parseDiff(await this.diffLocal(path, false, false, 0)), line);
+    } catch {
+      return line;
+    }
   }
 
   /** Diff of a file between two refs (commit, stash, empty tree). */

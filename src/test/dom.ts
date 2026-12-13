@@ -3,7 +3,9 @@ import * as path from 'path';
 import { JSDOM } from 'jsdom';
 import { pageHtml } from '../pageHtml';
 import { rebasePageHtml } from '../rebaseDialog';
-import { MAIN_SCRIPTS, REBASE_SCRIPTS } from '../webviewAssets';
+import { refsViewHtml } from '../refsViewHtml';
+import { detailsViewHtml } from '../detailsViewHtml';
+import { DETAILS_SCRIPTS, MAIN_SCRIPTS, REBASE_SCRIPTS, REFS_SCRIPTS } from '../webviewAssets';
 import type { ToHost, ToWebview } from '../protocol';
 
 const MEDIA = path.join(__dirname, '..', '..', 'media');
@@ -22,7 +24,8 @@ export class WebviewPage {
 
   /**
    * @param onPost called for every message the view posts, as the host receives it
-   * @param kind the main view, or the window of the interactive rebase (whose messages are not `ToHost`: read `sent` with care)
+   * @param kind the main view, the view of the refs (refsview.js), the details tab (detailsview.js), or the window of
+   *   the interactive rebase (whose messages are not `ToHost`: read `sent` with care)
    */
   /** What the view keeps with `vscode.setState`; it survives a reload of the page, as in VS Code. */
   state: Record<string, unknown> | undefined;
@@ -30,11 +33,15 @@ export class WebviewPage {
   /**
    * @param savedState what an earlier page of the same panel kept: the view finds it with `getState` when it starts
    */
-  constructor(onPost?: (m: ToHost) => void, kind: 'main' | 'rebase' = 'main', savedState?: Record<string, unknown>) {
+  constructor(onPost?: (m: ToHost) => void, kind: 'main' | 'rebase' | 'refs' | 'details' = 'main', savedState?: Record<string, unknown>) {
     this.state = savedState;
     const markup = kind === 'main'
       ? pageHtml({ nonce: 'test', cspSource: 'vscode-resource:', css: 'main.css', uri: f => f, gravatar: false })
-      : rebasePageHtml({ nonce: 'test', cspSource: 'vscode-resource:', css: 'rebasedlg.css', uri: f => f });
+      : kind === 'refs'
+        ? refsViewHtml({ nonce: 'test', cspSource: 'vscode-resource:', css: 'main.css', uri: f => f })
+        : kind === 'details'
+          ? detailsViewHtml({ nonce: 'test', cspSource: 'vscode-resource:', css: 'main.css', uri: f => f })
+          : rebasePageHtml({ nonce: 'test', cspSource: 'vscode-resource:', css: 'rebasedlg.css', uri: f => f });
     this.dom = new JSDOM(
       markup.replace(/<script[^>]*src=[^>]*><\/script>/g, ''),
       { runScripts: 'outside-only', pretendToBeVisual: true },
@@ -51,7 +58,7 @@ export class WebviewPage {
       clientWidth: { value: 800 }, clientHeight: { value: 480 },
       scrollHeight: { get: () => parseFloat(this.document.getElementById('spacer')!.style.height) || 0 },
     });
-    for (const file of kind === 'main' ? MAIN_SCRIPTS : REBASE_SCRIPTS) {
+    for (const file of kind === 'main' ? MAIN_SCRIPTS : kind === 'refs' ? REFS_SCRIPTS : kind === 'details' ? DETAILS_SCRIPTS : REBASE_SCRIPTS) {
       this.dom.window.eval(readFileSync(path.join(MEDIA, file), 'utf8'));
     }
   }
@@ -148,6 +155,20 @@ export class WebviewPage {
   /** What a user would read: the visible text of an element, spaces folded. */
   text(selector: string): string {
     return (this.$(selector).textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * The rules of the real main.css that apply to an element (jsdom loads no style sheet of the page; the first call puts
+   * main.css in). Only what the rules say: nothing is laid out, so sizes stay unknown.
+   */
+  css(selector: string): CSSStyleDeclaration {
+    if (!this.document.getElementById('test-css')) {
+      const style = this.document.createElement('style');
+      style.id = 'test-css';
+      style.textContent = readFileSync(path.join(MEDIA, 'main.css'), 'utf8');
+      this.document.head.append(style);
+    }
+    return this.dom.window.getComputedStyle(this.$(selector));
   }
 
   close(): void { this.dom.window.close(); }

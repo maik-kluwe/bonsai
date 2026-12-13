@@ -1,5 +1,7 @@
-# Rebuilds the Bonsai test repo (as in the Linux sandbox) plus extra Windows test cases.
+﻿# Rebuilds the Bonsai test repo (as in the Linux sandbox) plus extra Windows test cases.
 # Usage: .\scripts\new-bonsai-testrepo.ps1 [-Path C:\temp\bonsai-demo]
+# The file starts with a UTF-8 BOM: without one Windows PowerShell 5.1 reads it as ANSI, and "Émile" or "ändert" would
+# reach Git as "Ã‰mile" and "Ã¤ndert". Keep the BOM when editing.
 param([string]$Path = "$env:TEMP\bonsai-demo")
 
 $ErrorActionPreference = 'Stop'
@@ -23,6 +25,9 @@ try {
   git config core.autocrlf false   # deliberately off for the CRLF test below; set it to true later to compare
 
   function C([string]$msg, [string]$file) { Tick; Add-Content $file $msg; git add -A; git commit -qm $msg }
+  # Text with umlauts: UTF-8 without a BOM, lines ending in CRLF as with Set-Content. Set-Content of Windows PowerShell
+  # 5.1 writes the ANSI code page, and with -Encoding UTF8 a BOM.
+  function Write-Utf8([string]$file, [string[]]$lines) { [IO.File]::WriteAllLines("$Path\$file", $lines, [Text.UTF8Encoding]::new($false)) }
 
   # History: feature branch merged with --no-ff, open hotfix branch, tag
   C 'init' 'f.txt'
@@ -55,7 +60,7 @@ try {
   Tick; git add nums.txt; git commit -qm 'nums'
 
   # Stashes: one with an untracked file (-u), one plain
-  (Get-Content nums.txt) -replace '^5$', 'fünf' | Set-Content nums.txt
+  Write-Utf8 nums.txt ((Get-Content nums.txt) -replace '^5$', 'fünf')
   'ganz neu' | Set-Content neu.txt
   Tick; git stash push -q -u -m 'mit untracked'
   Add-Content g.txt 'y'
@@ -75,12 +80,12 @@ try {
   Tick; git add -A; git commit -qm 'merge-konflikte: basis'
   git checkout -qb merge-a
   & $edit @{ 'zeile 2' = 'A zwei'; 'zeile 6' = 'A sechs'; 'zeile 10' = 'A zehn' } | Set-Content gross.txt
-  "basis`nA ändert`nzeile 3" | Set-Content konflikt.txt
+  Write-Utf8 konflikt.txt "basis`nA ändert`nzeile 3"
   Tick; git commit -qam 'merge-a ändert'
   git checkout -q main
   git checkout -qb merge-b
-  & $edit @{ 'zeile 2' = 'B zwei'; 'zeile 6' = "B sechs`nB sechs b"; 'zeile 12' = 'B zwölf' } | Set-Content gross.txt
-  "basis`nB ändert`nzeile 3" | Set-Content konflikt.txt
+  Write-Utf8 gross.txt (& $edit @{ 'zeile 2' = 'B zwei'; 'zeile 6' = "B sechs`nB sechs b"; 'zeile 12' = 'B zwölf' })
+  Write-Utf8 konflikt.txt "basis`nB ändert`nzeile 3"
   Tick; git commit -qam 'merge-b ändert'
   git checkout -q main
   git checkout -qb merge-del
@@ -129,7 +134,7 @@ try {
   cmd /c "git fast-import --quiet < `"$env:TEMP\bonsai-authors.fi`""
 
   # Open local changes: two hunks in nums.txt, a CRLF change, an untracked file, a staged file
-  (Get-Content nums.txt) -replace '^3$', 'drei' -replace '^35$', 'fünfunddreißig' | Set-Content nums.txt
+  Write-Utf8 nums.txt ((Get-Content nums.txt) -replace '^3$', 'drei' -replace '^35$', 'fünfunddreißig')
   $c = [IO.File]::ReadAllText("$Path\crlf.txt") -replace 'zeile 10', 'zeile ZEHN'
   [IO.File]::WriteAllText("$Path\crlf.txt", $c)
   'neu und ungetrackt' | Set-Content untracked.txt

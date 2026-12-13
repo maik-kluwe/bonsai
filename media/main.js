@@ -32,6 +32,8 @@
   const { createCheckoutDialog } = /** @type {any} */ (window).BonsaiCheckoutDialog;
   // The commit list's and sidebar's state: data packet, selection, filters, groups, loading more, shared with the tests (media/nav.js)
   const { createNav, WORKTREE } = /** @type {any} */ (window).BonsaiNav;
+  // The sidebar's tree of refs as HTML, and what a double click or right click on an entry means (media/reftree.js)
+  const { createRefTree } = /** @type {any} */ (window).BonsaiRefTree;
   // Icons as inline SVG, shared with the tests (media/icons.js)
   const { ICONS, PROVIDERS } = /** @type {any} */ (window).BonsaiIcons;
   // HTML of a diff: hunks, marks, whitespace signs, shared with the tests (media/diffhtml.js)
@@ -47,6 +49,8 @@
   const { createLook } = /** @type {any} */ (window).BonsaiLook;
   // The details pane's state: what was asked for, tabs, expanded files, fetched diffs, shared with the tests (media/details.js)
   const { createDetails } = /** @type {any} */ (window).BonsaiDetails;
+  // The pane's HTML and clicks, shared with the details tab (media/detailspane.js)
+  const { createDetailsPane, formatDate } = /** @type {any} */ (window).BonsaiDetailsPane;
   // The diff of the selected file in Local Changes: what is on screen, which answers replace it, staging messages, shared with the tests (media/localdiff.js)
   const { createLocalDiff, lineAction } = /** @type {any} */ (window).BonsaiLocalDiff;
   // Text and buttons of the banner of a running operation, shared with the tests (media/mergebar.js)
@@ -73,13 +77,25 @@
 
   /** The diff toolbar's look; the host keeps it (message saveLook / look) so it survives a reload. */
   const diffLook = createLook(/** @type {(m: any) => void} */ (m => vscode.postMessage(m)));
-  const pane = createDetails({ post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)), look: diffLook });
+  /** The details tab is open and can be seen (`detailsTab`): the pane here only says so, and asks the host for nothing. */
+  let detailsElsewhere = false;
+  const pane = createDetails({ post: /** @type {(m: any) => void} */ (m => { if (!detailsElsewhere) vscode.postMessage(m); }), look: diffLook });
+  /** Whether the commit asked for last is a stash. */
+  let wantedStash = false;
   // The view keeps a few things across reloads (vscode.getState); each part writes its own keys and leaves the others alone
   const keep = (/** @type {any} */ st) => vscode.setState({ ...(vscode.getState() ?? {}), ...st });
   const nav = createNav({
-    post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)), pane,
+    post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)),
+    // What the list selects goes to the pane here, and to the host for the details tab
+    pane: {
+      want(/** @type {string} */ h, /** @type {boolean} */ stash) { wantedStash = stash; pane.want(h, stash); tellSelection(); },
+      clear() { pane.clear(); tellSelection(); },
+      get hash() { return pane.hash; },
+    },
     saved: vscode.getState() ?? {}, save: keep,
   });
+  const refTree = createRefTree({ t, ICONS, PROVIDERS, esc, localBranchName, state: nav.refs });
+  const { icon, refIcon, draggable } = refTree;
   /** The user folded the details pane down to its tabs (Fork's "Hide Commit Details"). */
   let detailsHidden = vscode.getState()?.detailsHidden === true;
 
@@ -104,11 +120,7 @@
     }
     return fmtDate(s);
   };
-  const fmtDate = (/** @type {number} */ s) => {
-    const d = new Date(s * 1000);
-    return d.toLocaleDateString(L._lang, { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' +
-      d.toLocaleTimeString(L._lang, { hour: '2-digit', minute: '2-digit' });
-  };
+  const fmtDate = (/** @type {number} */ s) => formatDate(s, L._lang);
   /** @param {HTMLElement} el @param {string} sel */
   const closest = (el, sel) => /** @type {HTMLElement | null} */ (el.closest(sel));
 
@@ -141,6 +153,8 @@
     nav.forget();
     selectedRef = null;
     newBranch = null;
+    revealWaiting = null;
+    dataSeen = false;
     toRestore = undefined;
     errorEl.hidden = true;
     clearDetails();
@@ -182,10 +196,16 @@
         showNewBranch();
         loadMoreIfNeeded(); // a short list that does not fill the panel never scrolls
         if (nav.detailsGone()) clearDetails();
+        tellSelection(); // a stash may have moved in the list
         restoreAfterReload();
+        dataSeen = true;
+        if (revealWaiting) { const target = revealWaiting; revealWaiting = null; reveal(target); }
         break;
       }
       case 'details': renderDetails(m.details); break;
+      case 'detailsTab': showDetailsElsewhere(m.shown); break;
+      // The view of the refs shows what the sidebar shows: while it can be seen, the sidebar is hidden (main.css)
+      case 'refsView': document.body.classList.toggle('refs-elsewhere', m.shown === true); break;
       case 'look': diffLook.apply(m.look); break;
       case 'diff': { const update = local.receive(m, selection.target()); if (update && !update.unchanged) renderDiff(m, update.sameFile); break; }
       case 'recheck': local.load(selection.target()); break;
@@ -195,6 +215,7 @@
       case 'ask': openAskDlg(m.id, m.question); break;
       case 'checkoutInfo': openCoDlg(m.info); break;
       case 'branchCreated': newBranch = m.name; showNewBranch(); break;
+      case 'reveal': if (dataSeen) reveal(m.target); else revealWaiting = m.target; break;
       case 'fileDiff': onFileDiff(m); break;
       case 'mergeInputs': onMergeInputs(m); break;
       case 'lastMessage': setMessage(m.message); break;
@@ -289,60 +310,7 @@
   });
 
   // ---------- Sidebar: refs as a tree ----------
-
-  /**
-   * Builds nested folders from "origin/feat/fe-13".
-   * @param {any[]} refs
-   */
-  function buildTree(refs) {
-    const root = { folders: new Map(), items: /** @type {any[]} */ ([]) };
-    for (const r of refs) {
-      // Stash: "On main: msg" → "msg" (label from the host, full text in the tooltip)
-      const parts = r.kind === 'stash' ? [r.label] : r.name.split('/');
-      let node = root;
-      for (const p of parts.slice(0, -1)) {
-        if (!node.folders.has(p)) node.folders.set(p, { folders: new Map(), items: [] });
-        node = node.folders.get(p);
-      }
-      node.items.push({ ref: r, label: parts[parts.length - 1] });
-    }
-    return root;
-  }
-
-  /** @param {any} node @param {string} pathKey @param {number} depth */
-  function renderNode(node, pathKey, depth) {
-    const pad = (/** @type {number} */ d) => `style-pad="${d}"`;
-    let html = '';
-    for (const [name, child] of [...node.folders.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-      const key = `${pathKey}/${name}`;
-      const open = nav.folderOpen(key);
-      html += `<li class="folder ${open ? '' : 'collapsed'}"><div class="frow" data-key="${esc(key)}" ${pad(depth)}><span class="twisty">${ICONS.chevDown}</span><span class="ico"><span class="fi-closed">${ICONS.folder}</span><span class="fi-open">${ICONS.folderOpen}</span></span><span class="name">${esc(name)}</span></div><ul>${renderNode(child, key, depth + 1)}</ul></li>`;
-    }
-    for (const { ref: r, label } of node.items) {
-      const cur = r.kind === 'head' && r.name === nav.data.currentBranch;
-      const track = r.kind === 'head'
-        ? `${r.ahead ? `<span class="ab" title="${t('aheadTip', r.ahead)}">${r.ahead}${ICONS.up}</span>` : ''}${r.behind ? `<span class="ab" title="${t('behindTip', r.behind)}">${r.behind}${ICONS.down}</span>` : ''}`
-        : '';
-      const tip = r.kind === 'stash' ? `stash@{${r.index}}: ${r.name}` : r.name + (r.upstream ? ' → ' + r.upstream : '');
-      html += `<li class="ref ${cur ? 'current' : ''} ${r.kind === selectedRef?.kind && r.name === selectedRef.name ? 'sel' : ''}" data-hash="${r.hash}" data-name="${esc(r.name)}" data-kind="${r.kind}" data-index="${r.index ?? ''}" title="${esc(tip)}" ${draggable(r.kind)} ${pad(depth)}>
-        <span class="ico">${refIcon(r, cur)}</span><span class="name">${esc(label)}</span>${track}</li>`;
-    }
-    return html;
-  }
-
-  /** The mark of the service a remote branch lives on, if its host is a known one. */
-  function providerIcon(/** @type {any} */ r) {
-    if (r.kind !== 'remote') return undefined;
-    const providers = nav.data.providers ?? {};
-    const remote = Object.keys(providers).find(n => r.name.startsWith(`${n}/`));
-    return remote === undefined ? undefined : PROVIDERS[providers[remote]];
-  }
-  /** A local branch whose remote branch was deleted (its upstream points at nothing) is marked as such. */
-  const refIcon = (/** @type {any} */ r, /** @type {boolean} */ cur) =>
-    r.gone ? `<span class="gone" title="${esc(t('goneTip', r.upstream))}">${icon(r.kind, cur)}${ICONS.goneTri}</span>` : providerIcon(r) ?? icon(r.kind, cur);
-
-  /** Branches can be dragged onto each other (see the end of this file); tags and stashes cannot. */
-  const draggable = (/** @type {string} */ kind) => (kind === 'head' || kind === 'remote' ? 'draggable="true"' : '');
+  // The tree, its icons and which entries can be dragged (see the end of this file) come from media/reftree.js
 
   /** Gravatar hashes whose picture does not exist (404): not asked for again on every redraw. */
   const noPicture = new Set();
@@ -364,6 +332,11 @@
   /** A branch just created, until the data with it has arrived. */
   /** @type {string | null} */
   let newBranch = null;
+  /** Whether a data packet of the repository shown has arrived; a `reveal` waits for it. */
+  let dataSeen = false;
+  /** The target of a `reveal` that came before that packet; shown once it is there. */
+  /** @type {any} */
+  let revealWaiting = null;
 
   /** Opens the way to the new branch, marks it, and shows its commit when the graph is on screen. */
   function showNewBranch() {
@@ -379,27 +352,14 @@
   }
 
   function renderRefs() {
-    const groups = /** @type {[string, string][]} */ ([['Branches', 'head'], ['Remotes', 'remote'], ['Tags', 'tag'], ['Stashes', 'stash']]);
-    refsEl.innerHTML = groups.map(([title, kind]) => {
-      const refs = nav.refsOfKind(kind);
-      if (nav.refFilter && !refs.length) return '';
-      const open = nav.groupOpen(title);
-      return `<div class="group ${open ? '' : 'collapsed'}"><div class="gtitle" data-key="${title}"><span class="chev">${ICONS.chevDown}</span>${title}</div>
-        <ul>${renderNode(buildTree(refs), title, 1)}</ul></div>`;
-    }).join('') || `<div class="none">${t('noMatches')}</div>`;
-    // Indentation via CSSOM (CSP does not allow inline styles in the HTML string)
-    refsEl.querySelectorAll('[style-pad]').forEach(el => {
-      /** @type {HTMLElement} */ (el).style.paddingLeft = (18 + Number(el.getAttribute('style-pad')) * 10) + 'px';
-    });
+    refsEl.innerHTML = refTree.renderGroups(selectedRef);
+    refTree.indent(refsEl);
   }
 
   // Toolbar icons (HTML comes from the host): <span data-icon="branch">
   document.querySelectorAll('[data-icon]').forEach(el => {
     el.innerHTML = ICONS[/** @type {keyof typeof ICONS} */ (/** @type {HTMLElement} */ (el).dataset.icon)] ?? '';
   });
-
-  const icon = (/** @type {string} */ kind, /** @type {boolean} */ cur) =>
-    cur && kind === 'head' ? '✓' : ({ head: ICONS.branch, remote: ICONS.remote, tag: ICONS.tag, stash: ICONS.stash })[kind] ?? '';
 
   refFilterEl.addEventListener('input', () => { nav.setRefFilter(refFilterEl.value); renderRefs(); });
 
@@ -416,28 +376,40 @@
     refsEl.querySelectorAll('.ref.sel').forEach(x => x.classList.remove('sel'));
     li.classList.add('sel');
     selectedRef = { kind: li.dataset.kind, name: li.dataset.name };
-    const i = nav.indexOf(li.dataset.hash ?? '');
-    if (li.dataset.kind === 'stash' && i === undefined) { showStash(li.dataset.hash ?? ''); return; }
-    if (i !== undefined) { setView('graph'); select(i, true); }
+    showRef(li.dataset.kind, li.dataset.hash ?? '');
   });
+
+  /**
+   * Shows the commit of a ref in the commit list; a stash whose base commit is not loaded shows in the details pane. A
+   * ref whose commit is not loaded leaves the view as it is.
+   */
+  function showRef(/** @type {string | undefined} */ kind, /** @type {string} */ hash) {
+    const i = nav.indexOf(hash);
+    if (kind === 'stash' && i === undefined) { showStash(hash); return; }
+    if (i !== undefined) { setView('graph'); select(i, true); }
+  }
+
+  /** What a list of the refs elsewhere asked to show (`reveal`): a ref, marked here as if it was clicked, or a view. */
+  function reveal(/** @type {any} */ target) {
+    if (target.kind === 'view') { setView(target.view === 'changes' ? 'changes' : 'graph'); return; }
+    if (target.kind === 'commit') { showRef(undefined, target.hash); return; } // a parent clicked in the details tab
+    selectedRef = { kind: target.refKind, name: target.name };
+    renderRefs();
+    showRef(target.refKind, target.hash);
+  }
 
   refsEl.addEventListener('dblclick', e => {
     const li = closest(/** @type {HTMLElement} */ (e.target), '.ref');
     if (!li) return;
-    const { kind, name, hash, index } = li.dataset;
-    if (kind === 'head') vscode.postMessage({ type: 'checkout', ref: name });
-    // Remote branch: Git creates a tracking branch via DWIM.
-    if (kind === 'remote') vscode.postMessage({ type: 'checkout', ref: localBranchName(name, nav.data.remotes) });
-    if (kind === 'stash') vscode.postMessage({ type: 'stashAction', action: 'apply', index: Number(index), name, hash });
+    const msg = refTree.dblclickMessage(li.dataset);
+    if (msg) vscode.postMessage(msg);
   });
 
   refsEl.addEventListener('contextmenu', e => {
     const li = closest(/** @type {HTMLElement} */ (e.target), '.ref');
     if (!li) return;
     e.preventDefault();
-    const { kind, name, hash, index } = li.dataset;
-    const info = nav.data.refs.find(r => r.kind === kind && r.name === name);
-    showMenu(e, menus.ref({ ...info, kind, name, hash, index: Number(index), currentBranch: nav.data.currentBranch, remotes: nav.data.remotes }));
+    showMenu(e, menus.ref(refTree.menuArgs(li.dataset)));
   });
 
   /** Show stash contents in the details pane (fallback when the base is not in the loaded log). */
@@ -466,12 +438,14 @@
       const wt = c.hash === WORKTREE;
       const isHead = c.hash === nav.data.head;
       const stash = c.stash !== undefined;
+      const refs = stash ? [] : nav.refsAt(c.hash);
+      // The box of the badges is cut at the right where they do not fit; its tooltip names every ref
       const badges = stash
         ? `<span class="badge-ref k-stash c${g.color}">${icon('stash', false)} stash@{${c.stash}}</span>`
-        : nav.refsAt(c.hash).map(r => {
+        : refs.length === 0 ? '' : `<span class="refs" title="${esc(refs.map(r => r.name).join('\n'))}">${refs.map(r => {
           const cur = r.kind === 'head' && r.name === nav.data.currentBranch;
           return `<span class="badge-ref k-${r.kind} ${cur ? 'current' : ''} c${g.color}" data-kind="${r.kind}" data-name="${esc(r.name)}" ${draggable(r.kind)}>${refIcon(r, cur)} ${esc(r.name)}</span>`;
-        }).join('');
+        }).join('')}</span>`;
       html += `<div class="row ${wt ? 'worktree' : ''} ${i === nav.selected ? 'selected' : ''} ${matches(c) ? '' : 'dim'} ${isHead ? 'head' : ''}" data-i="${i}">
         <div class="main">
           <div class="graph">${graphSvg(g, c.parents.length > 1, isHead, wt, stash, maxLanes)}</div>
@@ -513,6 +487,7 @@
   /** Nothing to show: no commit selected, or the pane is waiting for its first answer. */
   function clearDetails(/** @type {string} */ hint = t('selectCommit')) {
     pane.clear();
+    tellSelection();
     showDetailsNote('empty', hint);
   }
 
@@ -529,7 +504,7 @@
     renderRows();
     // For a commit the old details stay, dimmed, until the answer arrives; the loading state would centre them in the meantime
     if (kind === 'worktree') clearDetails(t('worktreeHint'));
-    else details.classList.add('pending');
+    else if (!detailsElsewhere) details.classList.add('pending');
   }
 
   rowsEl.addEventListener('click', e => {
@@ -567,34 +542,44 @@
 
   // ---------- Details ----------
 
-  /** Buttons of the diff toolbar; iws adds ignoring whitespace. */
-  function lookButtons(/** @type {boolean} */ iws) {
-    const btn = (/** @type {string} */ id, /** @type {string} */ icon, /** @type {string} */ tip, /** @type {boolean} */ on, /** @type {boolean} */ off = false) =>
-      `<button data-look="${id}" class="lk${on ? ' on' : ''}" title="${t(tip)}" aria-label="${t(tip)}" ${off ? 'disabled' : ''}>${ICONS[/** @type {keyof typeof ICONS} */ (icon)]}</button>`;
-    return btn('ws', 'wsShow', 'diffShowWs', diffLook.value.ws) + btn('eol', 'eol', 'diffShowEol', diffLook.value.eol) + btn('wrap', 'wrap', 'diffWrap', diffLook.value.wrap)
-      + (iws ? btn('iws', 'iws', 'diffIgnoreWs', diffLook.value.iws) : '')
-      + btn('lessCtx', 'ctxLess', 'diffLessCtx', false, diffLook.value.ctx === 0)
-      + btn('moreCtx', 'ctxMore', 'diffMoreCtx', false, diffLook.value.ctx === null)
-      + btn('allCtx', 'ctxAll', 'diffAllCtx', diffLook.value.ctx === null);
-  }
+  // The HTML of the pane and its clicks are media/detailspane.js, shared with the details tab; what is left here is
+  // what only the graph view has: folding the pane, moving it into a tab of its own and back, the selection.
+
+  const detailsView = createDetailsPane({
+    el: details, t, esc, ICONS, pane, look: diffLook, diffBody, avatar, fmtDate,
+    stashIndex: (/** @type {string} */ h) => nav.data.refs.find(r => r.kind === 'stash' && r.hash === h)?.index,
+    tools: detailsTools,
+    onTool: (/** @type {HTMLElement} */ el) => {
+      if (closest(el, '[data-dtoggle]')) { setDetailsHidden(!detailsHidden); return true; }
+      if (closest(el, '[data-ddetach]')) { vscode.postMessage({ type: 'openDetails' }); return true; }
+      if (closest(el, '[data-dattach]')) { vscode.postMessage({ type: 'closeDetails' }); return true; }
+      return false;
+    },
+    // A tab asks for its content, so a folded pane opens
+    onTab: () => { if (detailsHidden) setDetailsHidden(false); },
+    layout: applyDetailsLayout,
+    onParent: (/** @type {string} */ h) => { const i = nav.indexOf(h); if (i !== undefined) select(i, true); },
+    post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)),
+    showMenu: (/** @type {MouseEvent} */ e, /** @type {any[]} */ items) => showMenu(e, items),
+    menus,
+  });
+  const { lookButtons, fileLi } = detailsView;
 
   /**
-   * The tab row of the details pane. Without a commit (`note` given) the tabs are off and say why. The button on the
-   * right folds the pane down to this row and back, as Fork does.
+   * The buttons at the right of the tab row: into a tab of its own, and folding the pane down to this row and back, as
+   * Fork does; while the details tab shows the pane, one that brings it back here.
    */
-  function detailsTabs(/** @type {string | undefined} */ note) {
-    const tab = (/** @type {string} */ id, /** @type {string} */ label) =>
-      `<button data-tab="${id}" class="${note === undefined && pane.tab === id ? 'active' : ''}"${note === undefined ? '' : ' disabled'}>${label}</button>`;
+  function detailsTools() {
+    if (detailsElsewhere) return `<button class="dtool" data-dattach>${t('detailsShowHere')}</button>`;
     const tip = t(detailsHidden ? 'detailsShow' : 'detailsHide');
-    return `<div class="dtabs">${tab('commit', t('tabCommit'))}${tab('changes', t('tabChanges'))}<span class="dnote">${note === undefined ? '' : esc(note)}</span><span class="grow"></span>`
-      + `<button class="dtoggle" data-dtoggle title="${tip}" aria-label="${tip}">${ICONS.chevDown}</button></div>`;
+    return `<button class="dtool" data-ddetach title="${t('detailsDetach')}" aria-label="${t('detailsDetach')}">${ICONS.detach}</button>`
+      + `<button class="dtoggle" data-dtoggle title="${tip}" aria-label="${tip}">${ICONS.chevDown}</button>`;
   }
 
   /** The pane shows no commit: only the tab row, with a short note. `kind` is the state class, 'empty' or 'loading'. */
   function showDetailsNote(/** @type {'empty' | 'loading'} */ kind, /** @type {string} */ note) {
-    details.className = kind;
-    details.innerHTML = detailsTabs(note);
-    applyDetailsLayout();
+    if (detailsElsewhere) detailsView.showNote('empty', t('detailsInTab'));
+    else detailsView.showNote(kind, note);
   }
 
   /** The pane is folded down to its tab row when the user said so or while there is no commit to show; the splitter goes with it. */
@@ -618,137 +603,40 @@
   }
 
   function renderDetails(/** @type {any} */ d) {
-    if (!pane.show(d, nav.data.refs.some(r => r.kind === 'stash' && r.hash === d.hash))) return;
-    details.className = '';
-    renderDetailsPane();
-    applyDetailsLayout();
+    if (!detailsElsewhere) detailsView.render(d);
   }
 
-  function renderDetailsPane() {
-    const d = pane.current;
-    const tabs = detailsTabs(undefined);
-    const title = `<div class="ftitle">${d.files.length === 1 ? t('oneFile') : t('nFiles', d.files.length)}${d.parents.length > 1 && !d.isStash ? t('vsFirstParent') : ''}</div>`;
-    if (pane.tab === 'changes') {
-      details.innerHTML = `${tabs}<div class="dpane"><div class="files flist">${title}<ul></ul></div><div class="cdiff"><div class="ctool"></div><div class="cbody"></div></div></div>`;
-      pane.enterChanges();
-      renderChangesList();
-      renderChangesDiff();
-      return;
-    }
-    const stash = d.isStash ? nav.data.refs.find(r => r.kind === 'stash' && r.hash === d.hash) : undefined;
-    const parents = d.parents.map((/** @type {string} */ p) => `<a class="hashlink" data-hash="${p}">${p.slice(0, 7)}</a>`).join(', ') || '–';
-    details.innerHTML = `${tabs}<div class="dpane">
-      <div class="meta">
-        ${stash ? `<div class="kind">Stash · stash@{${stash.index}}</div>` : ''}
-        <div class="subject-l">${esc(d.subject)}</div>
-        ${d.body ? `<pre class="body">${esc(d.body)}</pre>` : ''}
-        <table>
-          <tr><th>${t('author')}</th><td>${avatar(d.author, d.email)}${esc(d.author)} &lt;${esc(d.email)}&gt;</td></tr>
-          <tr><th>${t('authorDate')}</th><td>${fmtDate(d.date)}</td></tr>
-          ${d.committer !== d.author ? `<tr><th>${t('committer')}</th><td>${esc(d.committer)} · ${fmtDate(d.committerDate)}</td></tr>` : ''}
-          <tr><th>SHA</th><td><a class="hashlink copy" data-hash="${d.hash}" title="${t('copy')}: ${d.hash}">${d.hash.slice(0, 10)}${ICONS.copy}</a></td></tr>
-          <tr><th>${t('parents')}</th><td>${parents}</td></tr>
-        </table>
-      </div>
-      <div class="files wide">${title}<ul></ul></div></div>`;
-    renderDetailFiles();
-  }
-
-  /** What shows a file's diff: the table of hunks, or a note while it loads, for a pure rename and so on. */
-  function fileDiffHtml(/** @type {any} */ f, /** @type {Map<string, any>} */ diffs = pane.inlineDiffs, /** @type {any} */ look = null) {
-    const d = diffs.get(f.path);
-    if (!d) return `<div class="dmsg">${t('loading')}</div>`;
-    if (!d.binary && !d.hunks.length && f.oldPath) return `<div class="dmsg">${esc(t('renamedOnly', f.oldPath, f.path))}</div>`;
-    return diffBody(d, '', null, look);
-  }
-
-  /** Changes tab: the file list, the shown file marked. */
-  function renderChangesList() {
-    const ul = details.querySelector('.files ul');
-    if (!ul || !pane.current) return;
-    ul.innerHTML = pane.current.files.map((/** @type {any} */ f, /** @type {number} */ i) => fileLi(f, i, f.path === pane.changesPath ? 'active' : '')).join('');
-  }
-
-  /** Changes tab: the diff of the marked file. */
   function renderChangesDiff() {
-    const box = details.querySelector('.cbody');
-    const tool = details.querySelector('.ctool');
-    if (!box || !tool || !pane.current) return;
-    const f = pane.current.files.find((/** @type {any} */ f) => f.path === pane.changesPath);
-    tool.innerHTML = `<span class="cname">${f ? esc(f.path) : ''}</span><span class="grow"></span>${lookButtons(true)}`;
-    box.classList.toggle('wrap', diffLook.value.wrap);
-    box.innerHTML = f ? fileDiffHtml(f, pane.changeDiffs, diffLook.value) : `<div class="dmsg">${t('selectFile')}</div>`;
-  }
-
-  /** File list in the details pane with an expandable inline diff under each file. */
-  function renderDetailFiles() {
-    const ul = details.querySelector('.files ul');
-    if (!ul || !pane.current) return;
-    const scroll = details.querySelector('.files')?.scrollTop ?? 0;
-    ul.innerHTML = pane.current.files.map((f, i) => {
-      const open = pane.openFiles.has(f.path);
-      const body = !open ? '' : `<li class="inline-diff">${fileDiffHtml(f)}</li>`;
-      return fileLi(f, i, `expandable ${open ? 'open' : ''}`) + body;
-    }).join('');
-    const files = details.querySelector('.files');
-    if (files) files.scrollTop = scroll;
-  }
-
-  /** @param {any} f @param {number} i @param {string} cls */
-  function fileLi(f, i, cls) {
-    const dir = f.path.split('/').slice(0, -1).join('/');
-    return `<li class="file ${cls}" data-i="${i}" title="${esc(f.oldPath ? f.oldPath + ' → ' + f.path : f.path)}">
-      ${cls.includes('expandable') ? `<span class="twisty">${ICONS.chevDown}</span>` : ''}<span class="st st-${f.conflict ? 'X' : f.status}">${f.status}</span><span class="fname">${esc(f.path.split('/').pop())}</span><span class="fdir">${esc(dir)}</span></li>`;
+    detailsView.renderChangesDiff();
   }
 
   function onFileDiff(/** @type {any} */ m) {
-    const redraw = pane.onFileDiff(m);
-    if (redraw === 'changes') renderChangesDiff();
-    else if (redraw === 'files') renderDetailFiles();
+    if (!detailsElsewhere) detailsView.onFileDiff(m);
   }
 
-  details.addEventListener('click', e => {
-    const el = /** @type {HTMLElement} */ (e.target);
-    const link = closest(el, '.hashlink');
-    if (link) {
-      if (link.classList.contains('copy')) vscode.postMessage({ type: 'copy', text: link.dataset.hash });
-      else { const i = nav.indexOf(link.dataset.hash ?? ''); if (i !== undefined) select(i, true); }
-      return;
-    }
-    if (closest(el, '[data-dtoggle]')) { setDetailsHidden(!detailsHidden); return; }
-    const tabBtn = closest(el, '.dtabs button[data-tab]');
-    if (tabBtn && pane.current) {
-      // A tab asks for its content, so a folded pane opens
-      if (detailsHidden) setDetailsHidden(false);
-      if (pane.setTab(tabBtn.dataset.tab)) { renderDetailsPane(); applyDetailsLayout(); }
-      return;
-    }
-    const lookBtn = closest(el, '.ctool button');
-    if (lookBtn && pane.current) {
-      pane.changeLook(lookBtn.dataset.look);
-      renderChangesDiff();
-      return;
-    }
-    const li = closest(el, '.file');
-    if (!li || !pane.current) return;
-    const f = pane.current.files[Number(li.dataset.i)];
-    if (pane.tab === 'changes') {
-      pane.pickChange(f.path);
-      renderChangesList();
-      renderChangesDiff();
-      return;
-    }
-    // Expand/collapse the diff under the file; the VS Code diff is available via right-click
-    pane.toggleFile(f.path);
-    renderDetailFiles();
-  });
+  /**
+   * The details tab opened or closed, showed or hid (`detailsTab`). While it shows, the pane here says so and asks
+   * for nothing; afterwards it asks for what is selected again.
+   */
+  function showDetailsElsewhere(/** @type {boolean} */ on) {
+    if (on === detailsElsewhere) return;
+    detailsElsewhere = on;
+    if (on || !pane.hash) { showDetailsNote('empty', nav.onWorktree ? t('worktreeHint') : t('selectCommit')); return; }
+    pane.want(pane.hash, wantedStash);
+    showDetailsNote('loading', t('loading'));
+  }
 
-  details.addEventListener('contextmenu', e => {
-    const li = closest(/** @type {HTMLElement} */ (e.target), '.file');
-    if (!li || !pane.current) return;
-    e.preventDefault();
-    showMenu(e, menus.detailFile({ hash: pane.current.hash, parent: pane.current.parents[0], file: pane.current.files[Number(li.dataset.i)] }));
-  });
+  /** The selection as the host heard it last, so that it hears of a change only. */
+  let toldSelection = 'null';
+  /** The host keeps what is selected (a commit or a stash, or nothing) for the details tab (`selection`). */
+  function tellSelection() {
+    const index = wantedStash ? nav.data.refs.find(r => r.kind === 'stash' && r.hash === pane.hash)?.index : undefined;
+    const selection = pane.hash ? { hash: pane.hash, ...(wantedStash ? { stash: true } : {}), ...(index !== undefined ? { index } : {}) } : null;
+    const json = JSON.stringify(selection);
+    if (json === toldSelection) return;
+    toldSelection = json;
+    vscode.postMessage({ type: 'selection', selection });
+  }
 
   // ---------- Merge in progress ----------
 
@@ -982,9 +870,10 @@
     const scroll = sameFile ? (diffEl.querySelector('.dbody')?.scrollTop ?? 0) : 0;
     diffEl.className = '';
     const name = m.path.split('/').pop(), dir = m.path.split('/').slice(0, -1).join('/');
-    const hunkBtns = m.untracked ? '' : m.staged
+    const hunkBtns = m.staged
       ? `<button data-hunk="unstage">${t('unstageHunk')}</button>`
-      : `<button data-hunk="stage">${t('stageHunk')}</button><button data-hunk="discard">${t('discard')}</button>`;
+      // A new file has one hunk, and its button stages the whole file: "Stage", as in Fork
+      : `<button data-hunk="stage">${t(m.untracked ? 'stage' : 'stageHunk')}</button><button data-hunk="discard">${t('discard')}</button>`;
     const st = statusOf(m);
     const pickLines = lineAction(m, st);
     const body = m.conflict ? conflictBody(m) : diffBody(m, hunkBtns, pickLines, diffLook.value);
@@ -993,8 +882,8 @@
         <span class="fname">${esc(name)}</span><span class="fdir">${esc(dir)}</span>
         <span class="tag">${m.staged ? 'Staged' : 'Unstaged'}</span><span class="grow"></span>
         ${m.conflict ? '' : lookButtons(false)}
-        <button data-file="open" title="${t('openTip')}">${t('open')}</button>
-        ${m.conflict ? '' : `<button data-file="vsdiff" title="${t('vsDiffTip')}">${t('diffEditor')}</button>`}
+        <button data-file="open" data-tip="${t('openTip')}">${t('open')}</button>
+        ${m.conflict ? '' : `<button data-file="vsdiff" data-tip="${t('vsDiffTip')}">${t('diffEditor')}</button>`}
       </div><div class="dbody${diffLook.value.wrap ? ' wrap' : ''}">${body}</div>`;
     const b = diffEl.querySelector('.dbody');
     if (b) b.scrollTop = scroll;
@@ -1068,6 +957,18 @@
       local.mark(Number(hunk.dataset.i), Number(row.dataset.l), e2);
       redrawDiff();
     }
+  });
+
+  // Right-click on a line of a hunk (not its header): open the file at that line. The marks stay as they are
+  diffEl.addEventListener('contextmenu', e => {
+    const row = /** @type {HTMLTableRowElement | null} */ (closest(/** @type {HTMLElement} */ (e.target), '.hunk table tr.l'));
+    const hunk = row && closest(row, '.hunk');
+    const table = row?.closest('table');
+    if (!row || !hunk || !table || !local.shown) return;
+    const at = local.openAt(Number(hunk.dataset.i), [...table.rows].indexOf(row), statusOf(local.shown));
+    if (!at) return;
+    e.preventDefault();
+    showMenu(e, menus.diffLine(at));
   });
 
   // Dragging over lines marks them, too: from the row the button went down on to the one it is let go over. The rows

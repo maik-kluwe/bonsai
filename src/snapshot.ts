@@ -48,6 +48,15 @@ export interface Snapshot {
   avatars?: Record<string, string>;
 }
 
+/** What a list of the refs shows of a data packet: the refs and what their tree and menus need, no commits and no lists. */
+export interface RefsData extends Pick<Snapshot, 'refs' | 'head' | 'currentBranch' | 'changeCount' | 'remotes' | 'providers'> {
+  type: 'refsData';
+}
+
+export const refsData = (s: Snapshot): RefsData => ({
+  type: 'refsData', refs: s.refs, head: s.head, currentBranch: s.currentBranch, changeCount: s.changeCount, remotes: s.remotes, providers: s.providers,
+});
+
 export interface SnapshotInput {
   /** Log without stashes (`GitService.log`). */
   commits: CommitInfo[];

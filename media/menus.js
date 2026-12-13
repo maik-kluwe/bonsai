@@ -182,6 +182,16 @@
       return [...resolve, send(t('stage') + n, onFiles('stage')), send(t('discardChanges') + n, onFiles('discard')), ...stash, ...fileActions];
     }
 
+    /**
+     * A line of the diff in Local Changes: open the file at that line (Fork's "Reveal Line in VS Code"). A line of the
+     * staged diff counts in the index; `staged` lets the host find it in the working copy, so the entry names no number:
+     * the line there may have another one.
+     * @param {{ path: string, line: number, staged: boolean }} c
+     */
+    function diffLine({ path, line, staged }) {
+      return [send(staged ? t('openAtThisLine') : t('openAtLine', line), { type: 'openFile', path, line, ...(staged ? { staged: true } : {}) })];
+    }
+
     /** Dropdown next to the Stash button: apply one of the recent stashes, or save a snapshot. `stashes` are RefInfo of kind 'stash'. */
     function stashDropdown({ stashes }) {
       // "On main: msg" -> "msg" (label from the host); automatic "WIP on ..." names stay complete
@@ -204,7 +214,7 @@
         : [{ label: t('noRecent') }];
     }
 
-    return { stash, ref, dropBranch, commit, checkoutChoices, detailFile, changes, stashDropdown, recentMessages };
+    return { stash, ref, dropBranch, commit, checkoutChoices, detailFile, changes, diffLine, stashDropdown, recentMessages };
   }
 
   /**

@@ -54,6 +54,26 @@ export function parseDiff(raw: string): ParsedDiff {
   return { fileHeader, hunks, binary };
 }
 
+/**
+ * Where line `line` of the index is in the working copy, read from `git diff -U0` (index ↔ working copy). Each hunk
+ * `@@ -a,b +c,d @@` replaces b lines from a with d lines from c (b = 0: inserts after line a). A line behind it moves by
+ * d - b; a replaced line goes to the start of what replaced it, and when nothing did (d = 0, c is the line before the
+ * gap) to the line after the gap.
+ */
+export function worktreeLine(d: ParsedDiff, line: number): number {
+  let shift = 0;
+  for (const h of d.hunks) {
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(h.header);
+    if (!m) continue;
+    const a = Number(m[1]), b = m[2] === undefined ? 1 : Number(m[2]);
+    const c = Number(m[3]), n = m[4] === undefined ? 1 : Number(m[4]);
+    if (b === 0 ? line <= a : line < a) break;
+    if (line < a + b) return n > 0 ? c : Math.max(1, c + 1);
+    shift += n - b;
+  }
+  return line + shift;
+}
+
 /** What a hunk says, without where it is: line numbers shift when an earlier hunk moves, the hunk stays the same. */
 export const hunkBody = (h: Pick<Hunk, 'lines'>): string[] => h.lines.map(l => l.t + l.text);
 

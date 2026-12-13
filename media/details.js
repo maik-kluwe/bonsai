@@ -4,16 +4,17 @@
 // and talks to the host, main.js draws.
 (function (root) {
   /**
-   * @param {{ post: (m: any) => void, look: { value: { iws: boolean }, asked(): number, accepts(a: any, checkWhitespace: boolean): boolean, change(which?: string): { reload: boolean } } }} deps
-   *   post sends a message to the host; look is the diff toolbar's look (media/look.js)
+   * @param {{ post: (m: any) => void, look: { value: { iws: boolean }, asked(): number, accepts(a: any, checkWhitespace: boolean): boolean, change(which?: string): { reload: boolean } }, tab?: string }} deps
+   *   post sends a message to the host; look is the diff toolbar's look (media/look.js); tab the one to start with
+   *   (the details tab keeps it across a reload)
    */
-  function createDetails({ post, look }) {
+  function createDetails({ post, look, tab: startTab }) {
     /** Hash whose details are currently requested (commit or stash). */
     let hash = '';
     /** @type {any} the commit the host answered with: subject, body, parents, files … */
     let current;
     /** 'commit': the commit's data with expandable diffs; 'changes': one file's diff beside the file list. */
-    let tab = 'commit';
+    let tab = startTab === 'changes' ? 'changes' : 'commit';
     /** File shown in the Changes tab. */
     let changesPath = '';
     /** Expanded files of the commit tab. */

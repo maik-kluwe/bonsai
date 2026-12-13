@@ -6,51 +6,24 @@ import { readFileSync } from 'fs';
 import type { ToWebview } from '../protocol';
 import type { FlowHarness as FlowHarnessT } from './flowHarness';
 import type { WebviewPage as WebviewPageT } from './dom';
+import { Emitter, fakeContext, fakeGit, fakeWindow, inScm } from './fakeVscode';
 
 // A switch of the repository while work for the old one is still on its way, and a stash made during a checkout.
 //
-// Unlike scenario.ts these run the real panel.ts: `vscode` is replaced by a small fake before panel.ts is loaded,
+// Unlike scenario.ts these run the real panel.ts and controller.ts: `vscode` is replaced by a small fake before they are loaded,
 // the Git extension's API by two FakeRepos (real temporary repositories), the webview by the real page in jsdom.
 // A switch "via Source Control" is what vscode.git does (extensions/git/dist/main.js, class of `ui`):
-// `ui.selected` changes and `ui.onDidChange` fires; panel.ts follows it while no repository was picked in the dropdown.
-
-class Emitter<T = void> {
-  private ls: ((e: T) => void)[] = [];
-  event = (l: (e: T) => void) => { this.ls.push(l); return { dispose: () => { this.ls = this.ls.filter(x => x !== l); } }; };
-  fire(e: T) { for (const l of [...this.ls]) l(e); }
-}
-
-const uri = (p: string) => ({ fsPath: p, path: p, scheme: 'file', toString: () => p });
-let building: PanelHarness | undefined;
-const fakeVscode = {
-  Uri: { joinPath: (b: { fsPath: string }, ...p: string[]) => uri(path.join(b.fsPath, ...p)), file: uri, parse: (s: string) => ({ toString: () => s }) },
-  ViewColumn: { One: 1, Active: -1 },
-  ProgressLocation: { Notification: 15 },
-  window: {
-    activeTextEditor: undefined,
-    createWebviewPanel: () => building!.makePanel(),
-    showErrorMessage: async (m: string) => { building?.errors.push(m); return undefined; },
-    showWarningMessage: async () => undefined,
-    showInformationMessage: async () => undefined,
-    withProgress: (_o: unknown, fn: () => Promise<unknown>) => fn(),
-    createOutputChannel: () => ({ clear() {}, show() {}, append() {}, dispose() {} }),
-  },
-  workspace: { getConfiguration: () => ({ get: (_k: string, d: unknown) => d }), workspaceFolders: undefined },
-  commands: { executeCommand: async () => undefined },
-  env: { language: 'en', clipboard: { writeText: async () => {} }, openExternal: async () => true },
-};
-const Module = require('module') as { _load: (req: string, ...rest: unknown[]) => unknown };
-const load = Module._load;
-Module._load = function (req: string, ...rest: unknown[]) { return req === 'vscode' ? fakeVscode : load.call(this, req, ...rest); };
+// `ui.selected` changes and `ui.onDidChange` fires; controller.ts follows it while no repository was picked in the dropdown.
 
 const { BonsaiPanel } = require('../panel') as typeof import('../panel');
+const { BonsaiController } = require('../controller') as typeof import('../controller');
 const { FlowHarness } = require('./flowHarness') as typeof import('./flowHarness');
 const { WebviewPage } = require('./dom') as typeof import('./dom');
 const { handleRepoMessage } = require('../messages') as typeof import('../messages');
 
 // What is running in the panel: reads (load) and messages of the view (onMessage)
 let loads = 0, messages = 0;
-const proto = BonsaiPanel.prototype as any;
+const proto = BonsaiController.prototype as any;
 for (const [name, inc] of [['load', (n: number) => { loads += n; }], ['onMessage', (n: number) => { messages += n; }]] as const) {
   const orig = proto[name];
   proto[name] = async function (this: unknown, ...args: unknown[]) { inc(1); try { return await orig.apply(this, args); } finally { inc(-1); } };
@@ -67,17 +40,11 @@ class PanelHarness {
   private onDispose: (() => void) | undefined;
   private readonly opened = new Emitter<unknown>();
   private readonly ui = new Map<unknown, Emitter>();
-  panel: any;
+  controller: any;
 
   constructor(setup: (h: PanelHarness) => void) {
     setup(this);
-    for (const [h, selected] of [[this.a, true], [this.b, false]] as const) {
-      const r = h.repo as any;
-      const e = new Emitter();
-      this.ui.set(r, e);
-      r.ui = { selected, onDidChange: e.event };
-      r.state.onDidChange = new Emitter().event;
-    }
+    for (const [h, selected] of [[this.a, true], [this.b, false]] as const) this.ui.set(h.repo, inScm(h.repo as any, selected));
   }
 
   makePanel() {
@@ -91,21 +58,17 @@ class PanelHarness {
       },
       onDidDispose: (l: () => void) => { this.onDispose = l; return { dispose() {} }; },
       onDidChangeViewState: () => ({ dispose() {} }),
-      reveal() {}, title: '', iconPath: undefined, dispose() {},
+      reveal() {}, title: '', iconPath: undefined, visible: true, dispose() {},
     };
   }
 
   /** Opens Bonsai; the page says `ready` while it is built. Nothing is awaited: a read of A is running on return. */
   open(): void {
-    building = this;
-    const memory = new Map<string, unknown>();
-    const git = {
-      repositories: [this.a.repo, this.b.repo], git: { path: 'git' }, toGitUri: (u: unknown) => u,
-      onDidOpenRepository: this.opened.event, onDidCloseRepository: new Emitter().event,
-    };
-    const ctx = { extensionUri: uri(path.join(__dirname, '..', '..')), globalState: { get: (k: string) => memory.get(k), update: async (k: string, v: unknown) => { memory.set(k, v); } } };
-    BonsaiPanel.show(ctx as any, git as any);
-    this.panel = BonsaiPanel.current;
+    fakeWindow.panel = () => this.makePanel();
+    fakeWindow.error = m => { this.errors.push(m); };
+    const ctx = fakeContext();
+    this.controller = new BonsaiController(ctx, fakeGit([this.a.repo as any, this.b.repo as any], this.opened));
+    BonsaiPanel.show(ctx, this.controller);
     this.page = new WebviewPage(m => this.toHost?.(m));
   }
 
@@ -127,7 +90,7 @@ class PanelHarness {
     let quiet = 0;
     while (quiet < 3) {
       await new Promise(r => setTimeout(r, 15));
-      const busy = loads > 0 || (messages > 0 && !this.panel.prompts.open);
+      const busy = loads > 0 || (messages > 0 && !this.controller.prompts.open);
       quiet = busy ? 0 : quiet + 1;
       if (Date.now() > until) throw new Error('panel did not settle');
     }
@@ -149,12 +112,13 @@ class PanelHarness {
 
   async dispose(): Promise<void> {
     await this.settle().catch(() => undefined);
-    this.panel?.prompts.cancel();
+    this.controller?.prompts.cancel();
     this.onDispose?.();
+    this.controller?.dispose(); // what the extension does when it is deactivated; closing the tab leaves the controller
     this.page?.close();
     this.a.dispose();
     this.b.dispose();
-    building = undefined;
+    fakeWindow.panel = fakeWindow.error = undefined;
   }
 }
 

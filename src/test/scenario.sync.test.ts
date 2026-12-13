@@ -188,6 +188,9 @@ describe('Pull: where from', () => {
     assert.equal(list('pullbranch').value, 'main');
     assert.ok(offered('pullbranch').includes('origin/dev'), `the branches of the remote, fetched: ${offered('pullbranch')}`);
     assert.match(s.page.text('#pulldlg .phint'), /up to date/);
+    // "Loading…" and the hint come and go, so the height changes: the dialog hangs from a fixed top instead of the middle
+    assert.equal(s.page.css('#pulldlg').alignItems, 'flex-start', 'it does not jump when its height changes');
+    assert.match(s.page.css('#pulldlg .sdlg').marginTop, /^[1-9]/, 'at some distance from the top');
 
     box('rebase').click();
     s.page.select('#pullbranch', 'dev');
@@ -303,7 +306,7 @@ describe('Pull: where from', () => {
     await s.click('[data-action="fetch"]');
     await s.click('#fetchdlg [data-fetchact="fetch"]');
     await s.type('#ref-filter', 'dev'); // opens every folder
-    await s.rightClickAndChoose('#refs .ref[data-name="origin/dev"]', /^Pull into main/);
+    await s.rightClickAndChoose('#refs .ref[data-name="origin/dev"]', /^Pull into 'main'…$/);
     assert.equal(s.page.$('#pulldlg').hidden, false);
     assert.equal(list('pullremote').value, 'origin');
     assert.equal(list('pullbranch').value, 'dev');

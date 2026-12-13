@@ -1,5 +1,7 @@
 import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
+import { rmSync } from 'fs';
+import * as path from 'path';
 import { hunkPatch, parseDiff } from '../diff';
 import { TestRepo, lines } from './helpers';
 
@@ -79,5 +81,37 @@ describe('hunk staging · special cases', () => {
     const d = parseDiff(await r.svc.diffLocal('Neue Datei ß.txt', false, true));
     assert.equal(d.hunks.length, 1);
     assert.deepEqual(d.hunks[0].lines.map(l => [l.t, l.text]), [['+', 'x'], ['+', 'y']]);
+  });
+});
+
+describe('a line of the staged diff in the working copy', () => {
+  test('moves with the unstaged changes above it, and stays without any', async () => {
+    const r = create();
+    r.commitFile('a b.txt', lines(30));
+    const staged = lines(30).split('\n');
+    staged[19] = 'STAGED'; // line 20 in the index
+    r.write('a b.txt', staged.join('\n'));
+    r.git('add', 'a b.txt');
+    assert.equal(await r.svc.worktreeLine('a b.txt', 20), 20, 'no unstaged change');
+
+    const work = [...staged];
+    work.splice(2, 1, 'three', 'three and a half', 'three and three quarters'); // line 3 becomes three lines
+    work.splice(25, 1); // and a line below goes
+    r.write('a b.txt', work.join('\n'));
+    assert.equal(await r.svc.worktreeLine('a b.txt', 20), 22, 'two lines more above it');
+    assert.equal(work[22 - 1], 'STAGED');
+    assert.equal(await r.svc.worktreeLine('a b.txt', 3), 3, 'a replaced line: the start of what replaced it');
+    assert.equal(await r.svc.worktreeLine('a b.txt', 2), 2, 'above every change');
+  });
+
+  test('a file new in the index keeps the number, one gone from the working copy goes to line 1', async () => {
+    const r = create();
+    r.commitFile('a.txt', 'a\n');
+    r.write('new.txt', lines(5));
+    r.git('add', 'new.txt');
+    assert.equal(await r.svc.worktreeLine('new.txt', 4), 4, 'new in the index, nothing unstaged');
+    assert.equal(await r.svc.worktreeLine('nowhere.txt', 4), 4, 'a path Git does not know');
+    rmSync(path.join(r.dir, 'new.txt'));
+    assert.equal(await r.svc.worktreeLine('new.txt', 4), 1, 'deleted in the working copy: the gap is at the start');
   });
 });

@@ -9,7 +9,9 @@ import { handleRepoMessage, isRepoMessage, READ_ONLY_TYPES, UNBOUND_TYPES } from
 import { sameRoot } from '../paths';
 import { readLocalDiff, readSnapshot } from '../readSnapshot';
 import { Prompts } from '../prompts';
-import type { ToHost, ToWebview } from '../protocol';
+import { DETAILS_TO_HOST_TYPES, REFS_TO_HOST_TYPES, sanitizeLook, sanitizeRevealTarget, sanitizeSelection, type DetailsSelection, type LookState, type ToHost, type ToWebview } from '../protocol';
+import { targets, type Surface } from '../routing';
+import { refsData } from '../snapshot';
 import { WebviewPage } from './dom';
 import { FlowHarness } from './flowHarness';
 import { lines } from './helpers';
@@ -52,24 +54,113 @@ export class Scenario {
     this.h.ui.conflicts = async (output, files) => { await conflicts(output, files); this.page.send({ type: 'conflicts', files, output }); };
   }
 
+  /**
+   * The view of the refs (media/refsview.js), once `openRefs` made it. It gets what the controller sends a list of the
+   * refs (routing.ts), and of what it sends only what such a list may send runs (`REFS_TO_HOST_TYPES`).
+   */
+  refs: WebviewPage | undefined;
+  /** Messages of the view of the refs that the controller would ignore. */
+  readonly refused: ToHost[] = [];
+
+  /**
+   * Opens the view of the refs next to the graph view, or loads it anew with what it kept (`saved`); the graph view
+   * hears that it shows.
+   */
+  async openRefs(saved?: Record<string, unknown>): Promise<WebviewPage> {
+    this.refs?.close();
+    this.refs = new WebviewPage(m => this.post(m, 'refs'), 'refs', saved);
+    this.deliver({ type: 'refsView', shown: true }, [this.graphSurface]);
+    await this.settle();
+    return this.refs;
+  }
+
+  /** The view of the refs is gone (or hidden): the graph view hears that it cannot be seen. */
+  async closeRefs(): Promise<void> {
+    this.refs?.close();
+    this.refs = undefined;
+    this.deliver({ type: 'refsView', shown: false }, [this.graphSurface]);
+    await this.settle();
+  }
+
+  /**
+   * The details tab (media/detailsview.js), once the graph view's button (`openDetails`) or `openDetails` here made it.
+   * It gets what the controller sends a details tab, and of what it sends only what it may send runs
+   * (`DETAILS_TO_HOST_TYPES`).
+   */
+  details: WebviewPage | undefined;
+  /** What the graph view has selected last (`selection`), as the controller keeps it. */
+  selection: DetailsSelection | null = null;
+  /** The look the views saved last (`saveLook`), as the controller keeps it. */
+  look: LookState | undefined;
+
+  /** Opens the details tab, or loads it anew with what it kept (`saved`); the graph view hears that it shows. */
+  async openDetails(saved?: Record<string, unknown>): Promise<WebviewPage> {
+    const page = this.makeDetails(saved);
+    await this.settle();
+    return page;
+  }
+
+  /** The user closes the details tab: the graph view hears that it is gone. */
+  async closeDetails(): Promise<void> {
+    this.dropDetails();
+    await this.settle();
+  }
+
+  private makeDetails(saved?: Record<string, unknown>): WebviewPage {
+    this.details?.close();
+    const page = this.details = new WebviewPage(m => this.post(m, 'details'), 'details', saved);
+    this.deliver({ type: 'detailsTab', shown: true }, [this.graphSurface]);
+    return page;
+  }
+
+  private dropDetails() {
+    this.details?.close();
+    this.details = undefined;
+    this.deliver({ type: 'detailsTab', shown: false }, [this.graphSurface]);
+  }
+
+  /** The pages as the controller sees them (`Surface`), the same object for a page every time: where `targets` sends a message. */
+  private readonly graphSurface: Surface = { kind: 'graph', visible: true, post: m => this.page.send(m) };
+  private readonly refsSurface: Surface = { kind: 'refs', visible: true, post: m => this.refs?.send(m) };
+  private readonly detailsSurface: Surface = { kind: 'details', visible: true, post: m => this.details?.send(m) };
+  private surfaces(): Surface[] {
+    return [this.graphSurface, ...(this.refs ? [this.refsSurface] : []), ...(this.details ? [this.detailsSurface] : [])];
+  }
+  /** The surface whose message is being handled; its answers go back there (`origin` in controller.ts). */
+  private readonly origin = new AsyncLocalStorage<Surface | undefined>();
+
   /** A message of the view. An answer goes straight to the question that waits, so that `settle` sees what follows. */
-  private post(stamped: ToHost): void {
+  private post(stamped: ToHost, from: Surface['kind'] = 'graph'): void {
+    if (from === 'refs' && !REFS_TO_HOST_TYPES.includes(stamped.type)) { this.refused.push(stamped); return; }
+    if (from === 'details' && !DETAILS_TO_HOST_TYPES.includes(stamped.type)) { this.refused.push(stamped); return; }
     // The view names the repository it shows (`root`); as the panel, drop what was meant for another one, then read the
     // message without the stamp
     if (stamped.root !== undefined && !UNBOUND_TYPES.includes(stamped.type) && !sameRoot(stamped.root, this.h.t.dir)) return;
     const { root: _stamp, ...rest } = stamped;
     const m = (stamped.type === 'selectRepo' ? stamped : rest) as ToHost;
+    const surface = from === 'refs' ? this.refsSurface : from === 'details' ? this.detailsSurface : this.graphSurface;
     if (m.type === 'answer') this.prompts.answer(m.id, m.value);
-    else this.pending.push(this.receive(m));
+    else this.pending.push(this.origin.run(surface, () => this.receive(m)));
   }
 
   /** An answer goes out stamped with its repository, as the panel does (`RepoStamp`); `posted` keeps it as the handlers made it. */
   private send(m: ToWebview) {
     this.h.posted.push(m);
-    this.page.send(m.type === 'repos' || m.type === 'activity' || m.type === 'look' ? m : { ...m, root: this.h.t.dir });
+    this.deliver(m);
   }
 
-  private async snapshot() { this.send(await readSnapshot(this.h.svc, this.h.repo as unknown as Repository, this.limit)); }
+  /** To the pages `targets` names (routing.ts), as the controller sends: an answer to the page that asked, or to `to`. */
+  private deliver(m: ToWebview, to?: Surface[]) {
+    const out = m.type === 'repos' || m.type === 'activity' || m.type === 'look' || m.type === 'detailsTab' || m.type === 'refsView' ? m : { ...m, root: this.h.t.dir };
+    for (const surface of to ?? targets(m, this.surfaces(), this.origin.getStore())) surface.post(out);
+  }
+
+  /** The data packet, and its refs for the view of the refs (`postData` in controller.ts). */
+  private async snapshot() {
+    const snapshot = await readSnapshot(this.h.svc, this.h.repo as unknown as Repository, this.limit);
+    this.send(snapshot);
+    this.deliver(refsData(snapshot));
+  }
 
   /** What the panel does with a message of the view. */
   private async receive(m: ToHost): Promise<void> {
@@ -86,9 +177,28 @@ export class Scenario {
 
   private async handle(m: ToHost, rec?: ActivityRecorder): Promise<void> {
     try {
-      if (m.type === 'ready') {
-        this.send({ type: 'repos', repos: [{ root: this.h.t.dir, name: path.basename(this.h.t.dir) }], selected: this.h.t.dir });
+      const repos: ToWebview = { type: 'repos', repos: [{ root: this.h.t.dir, name: path.basename(this.h.t.dir) }], selected: this.h.t.dir };
+      const from = this.origin.getStore();
+      if (m.type === 'ready' && from?.kind === 'details') {
+        // As the controller: the repositories, the look and the selection, no read
+        this.deliver(repos, [from]);
+        this.deliver({ type: 'look', look: this.look }, [from]);
+        this.send({ type: 'selection', selection: this.selection });
+      } else if (m.type === 'ready') {
+        this.send(repos);
+        if (this.details) this.deliver({ type: 'detailsTab', shown: true }, [this.graphSurface]);
+        if (this.refs) this.deliver({ type: 'refsView', shown: true }, [this.graphSurface]);
         await this.snapshot();
+      } else if (m.type === 'selection') {
+        this.selection = sanitizeSelection(m.selection);
+        this.send({ type: 'selection', selection: this.selection });
+      } else if (m.type === 'openDetails') {
+        if (!this.details) this.makeDetails();
+      } else if (m.type === 'closeDetails') {
+        this.dropDetails();
+      } else if (m.type === 'saveLook') {
+        this.look = sanitizeLook(m.look);
+        if (from?.kind === 'graph' && this.details) this.deliver({ type: 'look', look: this.look }, [this.detailsSurface]);
       } else if (m.type === 'refresh' || m.type === 'loadMore') {
         if (m.type === 'loadMore') this.limit += this.step;
         await this.h.repo.status();
@@ -102,6 +212,10 @@ export class Scenario {
         if (!READ_ONLY_TYPES.includes(m.type)) { await this.h.repo.status(); await this.snapshot(); }
       } else if (m.type === 'activity') {
         this.send({ type: 'activity', entries: this.activity.entries });
+      } else if (m.type === 'reveal') {
+        // The view of the refs asks the graph view to show something; the graph view here is always open and ready
+        const target = sanitizeRevealTarget(m.target);
+        if (target) this.send({ type: 'reveal', target });
       } else {
         this.windowMessages.push(m);
       }
@@ -273,6 +387,8 @@ export class Scenario {
 
   dispose(): void {
     this.page.close();
+    this.refs?.close();
+    this.details?.close();
     this.h.dispose();
     for (const d of this.extra) rmSync(d, { recursive: true, force: true });
   }

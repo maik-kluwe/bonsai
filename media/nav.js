@@ -1,7 +1,10 @@
 // What the commit list and the sidebar know: the data packet of the host, which commit is selected, the filters, the
-// open and closed groups of the ref tree, which view is shown, and when older commits are fetched. Runs in the webview
-// (window.BonsaiNav) and in the tests; it decides and talks to the host, main.js draws.
+// open and closed groups of the ref tree (kept by media/reftree.js, which nav.js passes on to), which view is shown, and
+// when older commits are fetched. Runs in the webview (window.BonsaiNav, after reftree.js) and in the tests; it decides
+// and talks to the host, main.js draws.
 (function (root) {
+  const { createRefState } = typeof module !== 'undefined' && module.exports ? require('./reftree.js') : /** @type {any} */ (root).BonsaiRefTree;
+
   /** Hash of the row for the uncommitted changes. */
   const WORKTREE = 'WORKTREE';
 
@@ -23,15 +26,12 @@
     let indexByHash = new Map();
     let selected = -1;
     let filter = '';
-    let refFilter = '';
     /** 'graph' (the commit list) or 'changes' (Local Changes). */
     let view = 'graph';
     // Older commits are fetched when the list nears its end; `loadingMore` holds until the next data packet.
     let loadingMore = false;
-    /** Collapsed top-level groups (branches, remotes, tags, stashes). */
-    const collapsed = new Set(saved.collapsed ?? ['Tags']);
-    /** Expanded folders, key = path like "Remotes/origin/feat". Folders are closed by default. */
-    const expanded = new Set(saved.expanded ?? []);
+    /** The ref tree of the sidebar: open groups and folders, its filter, the way to the current branch. */
+    const refs = createRefState({ saved, save });
 
     /** Selects commit `i` and tells the details pane; 'worktree' for the uncommitted-changes row, which has no details. */
     function select(/** @type {number} */ i) {
@@ -50,8 +50,10 @@
       get data() { return data; },
       get selected() { return selected; },
       get filter() { return filter; },
-      get refFilter() { return refFilter; },
+      get refFilter() { return refs.refFilter; },
       get view() { return view; },
+      /** The state of the ref tree, for drawing it (createRefTree in media/reftree.js). */
+      refs,
 
       /** The data packet of the host. The selection follows its commit; a commit that is gone leaves nothing selected. */
       receive(/** @type {typeof data} */ m) {
@@ -66,6 +68,7 @@
           refsByHash.get(r.hash)?.push(r);
         }
         selected = prevHash !== undefined ? (indexByHash.get(prevHash) ?? -1) : -1;
+        refs.update(data);
       },
 
       /** Another repository is shown: nothing of the old one stays, and no request for more commits is pending. */
@@ -75,6 +78,7 @@
         refsByHash = new Map();
         selected = -1;
         loadingMore = false;
+        refs.forget();
       },
 
       /** The host reported an error: a pending request for more commits is over. */
@@ -98,10 +102,7 @@
       },
 
       /** Refs of one kind, narrowed by the filter above the sidebar. */
-      refsOfKind(/** @type {string} */ kind) {
-        const all = data.refs.filter(r => r.kind === kind);
-        return refFilter ? all.filter(r => r.name.toLowerCase().includes(refFilter)) : all;
-      },
+      refsOfKind: refs.refsOfKind,
 
       /** Whether a commit passes the filter; the row of the uncommitted changes always does. */
       matches(/** @type {any} */ c) {
@@ -113,9 +114,7 @@
         filter = text.trim().toLowerCase();
       },
 
-      setRefFilter(/** @type {string} */ text) {
-        refFilter = text.trim().toLowerCase();
-      },
+      setRefFilter: refs.setRefFilter,
 
       /**
        * The next (or, backwards, previous) commit that passes the filter after the selected one, wrapping around; -1 when
@@ -165,30 +164,11 @@
         post({ type: 'loadMore' });
       },
 
-      /** A group (Branches …) or a folder of the ref tree is open; while filtering everything is. */
-      groupOpen(/** @type {string} */ title) {
-        return !!refFilter || !collapsed.has(title);
-      },
-      folderOpen(/** @type {string} */ key) {
-        return !!refFilter || expanded.has(key);
-      },
-
-      /** Opens what is in the way of a ref in the sidebar: its group and the folders above it. */
-      reveal(/** @type {string} */ group, /** @type {string} */ name) {
-        collapsed.delete(group);
-        const parts = name.split('/').slice(0, -1);
-        parts.forEach((_, i) => expanded.add([group, ...parts.slice(0, i + 1)].join('/')));
-        save({ collapsed: [...collapsed], expanded: [...expanded] });
-      },
-
-      /** A group title or folder was clicked; the view keeps the state. Nothing happens while filtering. */
-      toggle(/** @type {'group' | 'folder'} */ kind, /** @type {string} */ key) {
-        if (refFilter) return false;
-        const set = kind === 'folder' ? expanded : collapsed;
-        if (set.has(key)) set.delete(key); else set.add(key);
-        save({ collapsed: [...collapsed], expanded: [...expanded] });
-        return true;
-      },
+      // The open groups and folders of the ref tree (media/reftree.js)
+      groupOpen: refs.groupOpen,
+      folderOpen: refs.folderOpen,
+      reveal: refs.reveal,
+      toggle: refs.toggle,
     };
   }
 

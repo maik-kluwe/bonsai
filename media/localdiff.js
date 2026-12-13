@@ -32,6 +32,27 @@
   }
 
   /**
+   * The line of the file in which a line of the diff is to be found, for opening it in the editor. An added or unchanged
+   * line has its number in the new file (`n`). A removed one has none: it opens where it stood, at the next line of the
+   * hunk that is still there, at the end of the hunk at the one before. A hunk without any such line (no context, or the
+   * file is empty now) goes by its header: `+c,0` names the line before the gap. "No newline at end of file" has no place.
+   * @param {{ header: string, lines: { t: string, n?: number }[] }} hunk
+   * @param {number} line index into `hunk.lines`
+   * @returns {number | null}
+   */
+  function lineToOpen(hunk, line) {
+    const l = hunk.lines[line];
+    if (!l || l.t === '\\') return null;
+    if (l.n !== undefined) return l.n;
+    const after = hunk.lines.slice(line + 1).find(x => x.n !== undefined);
+    if (after) return /** @type {number} */ (after.n);
+    const before = hunk.lines.slice(0, line).reverse().find(x => x.n !== undefined);
+    if (before) return /** @type {number} */ (before.n);
+    const m = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(hunk.header);
+    return Math.max(1, (m ? Number(m[1]) : 0) + 1);
+  }
+
+  /**
    * @param {{
    *   post: (m: any) => void,
    *   look: { asked(): number, accepts(a: any, checkWhitespace: boolean): boolean, change(which?: string): { reload: boolean } },
@@ -91,8 +112,16 @@
         }
       },
 
-      /** Stage, unstage or discard one hunk. `index` counts in the diff on screen, so it is sent with the context that diff was made with. */
+      /**
+       * Stage, unstage or discard one hunk. `index` counts in the diff on screen, so it is sent with the context that diff was made with.
+       * An untracked file has exactly one hunk: its buttons act on the whole file as the file menu does, so Discard asks
+       * and uses the trash instead of applying a patch.
+       */
       hunk(/** @type {number} */ index, /** @type {string} */ action) {
+        if (shown.untracked && (action === 'stage' || action === 'discard')) {
+          post({ type: action, paths: [shown.path] });
+          return;
+        }
         post({ type: 'hunk', path: shown.path, staged: shown.staged, index, action, context: shown.context, expect: body(index) });
       },
 
@@ -125,6 +154,17 @@
         return null;
       },
 
+      /**
+       * Where a right click on line `line` of hunk `hunk` opens the file, for the menu of that line; null where there is
+       * nothing to open: no text diff on screen (binary, missing, conflict) or a deleted file (`status` D).
+       * @returns {{ path: string, line: number, staged: boolean } | null}
+       */
+      openAt(/** @type {number} */ hunk, /** @type {number} */ line, /** @type {string} */ status) {
+        if (!shown || shown.missing || shown.binary || shown.conflict || status === 'D' || !shown.hunks?.[hunk]) return null;
+        const n = lineToOpen(shown.hunks[hunk], line);
+        return n === null ? null : { path: shown.path, line: n, staged: shown.staged };
+      },
+
       /** The sides ticked for the conflict file at `path`; a new file starts with both. */
       picked(/** @type {string} */ path) {
         if (pick.path !== path) pick = { path, theirs: true, ours: true };
@@ -138,7 +178,7 @@
     };
   }
 
-  const api = { createLocalDiff, diffUpdate, lineAction };
+  const api = { createLocalDiff, diffUpdate, lineAction, lineToOpen };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BonsaiLocalDiff = api;
 })(typeof window !== 'undefined' ? window : globalThis);

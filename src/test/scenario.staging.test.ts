@@ -90,6 +90,14 @@ describe('a hunk', () => {
   test('is staged on its own, and the other stays', async () => {
     await localChanges();
     await s.click('#unstaged li');
+    assert.equal(s.page.text(hunkButton(0, 'stage')), 'Stage hunk', 'the button names the hunk');
+    // The buttons above the diff explain themselves beside them, in their row: a native tooltip (title) drops below the
+    // pointer, onto the buttons of the first hunk
+    assert.deepEqual([...s.page.document.querySelectorAll('#diff .dhead [title]')].map(e => e.outerHTML), [], 'no title in the header of the diff');
+    assert.equal(s.page.$('#diff .dhead [data-look="allCtx"]').dataset.tip, 'Show the whole file');
+    assert.equal(s.page.$('#diff .dhead [data-look="allCtx"]').getAttribute('aria-label'), 'Show the whole file');
+    assert.ok(s.page.$('#diff .dhead [data-file="open"]').dataset.tip, 'Open says more in its tip');
+    assert.equal(s.page.css('#diff .dhead [data-look="allCtx"]').position, 'relative', 'the tip is placed by its button');
     await s.click(hunkButton(0, 'stage'));
     assert.match(cached(), /\+changed three/);
     assert.doesNotMatch(cached(), /changed twentysix/, 'the second hunk is not staged');
@@ -105,6 +113,64 @@ describe('a hunk', () => {
     assert.ok(s.h.ui.asked.some(q => q.startsWith('confirm')));
     assert.doesNotMatch(worktree(), /changed twentysix/);
     assert.match(worktree(), /\+changed three/, 'the first hunk is untouched');
+  });
+});
+
+describe('the hunk of a new file', () => {
+  /** An untracked file, selected in Unstaged. */
+  async function newFile(name: string, content: string) {
+    await localChanges();
+    s.h.t.write(name, content);
+    await s.click('#refresh');
+    const i = names('unstaged').indexOf(name);
+    await s.click(`#unstaged li:nth-child(${i + 1})`);
+    assert.equal(s.page.text('#diff .dhead .fname'), name);
+  }
+  const untracked = () => s.h.t.git('status', '--porcelain', '--untracked-files=all').split('\n').filter(l => l.startsWith('??')).map(l => l.slice(3));
+
+  test('offers Stage and Discard, short or long, and staging takes the whole file', async () => {
+    await newFile('long.txt', lines(200));
+    assert.equal(s.page.document.querySelectorAll('#diff .hunk').length, 1, 'one hunk however long');
+    assert.ok(s.page.document.querySelector(hunkButton(0, 'discard')), 'Discard is there');
+    assert.equal(s.page.text(hunkButton(0, 'stage')), 'Stage', 'it stages the file, so it says Stage, as in Fork');
+    await s.click(hunkButton(0, 'stage'));
+    assert.deepEqual(names('staged'), ['long.txt']);
+    assert.ok(!names('unstaged').includes('long.txt'), 'it left Unstaged');
+    assert.equal(s.h.t.git('diff', '--cached', '--numstat', '--', 'long.txt').trim(), '200\t0\tlong.txt', 'all of it');
+
+    s.h.t.write('short.txt', 'one\n');
+    await s.click('#refresh');
+    await s.click(`#unstaged li:nth-child(${names('unstaged').indexOf('short.txt') + 1})`);
+    assert.ok(s.page.document.querySelector(hunkButton(0, 'stage')) && s.page.document.querySelector(hunkButton(0, 'discard')), 'a one-line file has both');
+    assert.equal(s.page.document.querySelectorAll('#diff tr.pick').length, 0, 'single lines still cannot be picked');
+  });
+
+  test('Discard asks first and puts the file in the trash; cancelled, it stays', async () => {
+    await newFile('new.txt', lines(3));
+    s.h.ui.confirmAnswer = false;
+    await s.click(hunkButton(0, 'discard'));
+    assert.ok(s.h.ui.asked.some(q => q.startsWith('confirm')), 'it asks');
+    assert.deepEqual(untracked(), ['new.txt'], 'cancelled: the file stays');
+
+    s.h.ui.asked.length = 0;
+    s.h.ui.confirmAnswer = true;
+    await s.click(hunkButton(0, 'discard'));
+    assert.ok(s.h.ui.asked.some(q => q.startsWith('confirm')), 'it asks again');
+    assert.deepEqual(untracked(), [], 'the file is gone');
+    assert.equal(s.h.ui.trashed.length, 1, 'into the trash');
+    assert.match(s.h.ui.trashed[0], /new\.txt$/);
+    assert.ok(!names('unstaged').includes('new.txt'));
+    assert.match(worktree(), /\+changed three/, 'a.txt is untouched');
+  });
+
+  test('an empty or binary new file has no hunk and so no buttons', async () => {
+    await newFile('empty.txt', '');
+    assert.equal(s.page.document.querySelectorAll('#diff [data-hunk]').length, 0, 'empty');
+    s.h.t.write('bin.dat', Buffer.from([0, 1, 2, 0, 255, 0]));
+    await s.click('#refresh');
+    await s.click(`#unstaged li:nth-child(${names('unstaged').indexOf('bin.dat') + 1})`);
+    assert.equal(s.page.text('#diff .dhead .fname'), 'bin.dat');
+    assert.equal(s.page.document.querySelectorAll('#diff [data-hunk]').length, 0, 'binary');
   });
 });
 
@@ -145,6 +211,54 @@ describe('single lines', () => {
     assert.match(cached(), /\+changed three/);
     assert.match(cached(), /\+changed four/);
     assert.doesNotMatch(cached(), /changed twentysix/);
+  });
+});
+
+describe('a line of the diff', () => {
+  /** The selector of the row in hunk 0 whose sign and text match. */
+  const rowOf = (sign: string, text: string) => {
+    const rows = [...s.page.document.querySelectorAll<HTMLElement>('#diff .hunk[data-i="0"] table tr')];
+    const i = rows.findIndex(r => r.querySelector('.sg')?.textContent === sign && r.querySelector('.tx')?.textContent === text);
+    assert.ok(i >= 0, `${sign}${text}`);
+    return `#diff .hunk[data-i="0"] table tr:nth-child(${i + 1})`;
+  };
+  const opened = () => s.windowMessages.filter(m => m.type === 'openFile');
+  const marked = () => [...s.page.document.querySelectorAll('#diff tr.sel .tx')].map(c => c.textContent);
+
+  test('opens the file in the editor at that line, for added, removed and unchanged lines, and leaves the marks alone', async () => {
+    await localChanges();
+    await s.click('#unstaged li');
+    await s.click(rowOf('+', 'changed four'));
+    assert.deepEqual(marked(), ['changed four']);
+
+    await s.rightClick(rowOf('+', 'changed three'));
+    assert.deepEqual(s.menuEntries(), ['Open in editor at line 3']);
+    assert.deepEqual(marked(), ['changed four'], 'a right click marks nothing');
+    await s.menu(/^Open in editor at line/);
+    assert.deepEqual(opened(), [{ type: 'openFile', path: 'a.txt', line: 3 }]);
+
+    await s.rightClickAndChoose(rowOf('-', '4'), /^Open in editor at line 3$/); // a removed line: where it stood
+    await s.rightClickAndChoose(rowOf(' ', '6'), /^Open in editor at line 6$/);
+    assert.deepEqual(opened().map(m => m.type === 'openFile' && m.line), [3, 3, 6]);
+    assert.deepEqual(marked(), ['changed four']);
+  });
+
+  test('the header of a hunk has no such menu', async () => {
+    await localChanges();
+    await s.click('#unstaged li');
+    await s.rightClick('#diff .hunk[data-i="0"] .hhead');
+    assert.equal(s.page.$('#menu').hidden, true);
+    assert.deepEqual(opened(), []);
+  });
+
+  test('in the staged diff the host is told so: it finds the line in the working copy', async () => {
+    await localChanges();
+    await s.click('#unstaged li');
+    await s.click(hunkButton(0, 'stage'));
+    await s.click('#staged li');
+    // The number counts in the index and the line may stand elsewhere in the working copy: the entry names none
+    await s.rightClickAndChoose(rowOf('+', 'changed three'), /^Open in editor at this line$/);
+    assert.deepEqual(opened(), [{ type: 'openFile', path: 'a.txt', line: 3, staged: true }]);
   });
 });
 

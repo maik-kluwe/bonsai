@@ -61,7 +61,7 @@ describe('wiring', () => {
     assert.match(csp(false), /img-src data:;/, 'off: only pictures sent by the host (data:), nothing from outside');
     assert.match(csp(true), /img-src data: https:\/\/gravatar\.com https:\/\/\*\.gravatar\.com;/);
     assert.match(panel, /pageHtml\(\{[^}]*gravatar: this\.gravatar/s, 'the panel passes the setting on');
-    assert.match(panel, /this\.gravatar \? \{ \.\.\.snapshot, avatars: avatarHashes/);
+    assert.match(read('src/controller.ts'), /this\.gravatar \? \{ \.\.\.snapshot, avatars: avatarHashes/);
     for (const f of ['package.nls.json', 'package.nls.de.json']) assert.ok(JSON.parse(read(f))['config.gravatar'], f);
   });
 });

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="24" height="24">
+  <!-- The shapes of icon.svg in one colour, for the Activity Bar (VS Code uses it as a mask): commits as rings -->
+  <g fill="none" stroke="#C5C5C5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M128 196 C 112 176, 148 156, 132 132 C 120 112, 116 92, 124 82" stroke-width="18"/>
+    <path d="M131 150 C 108 142, 98 134, 84 126" stroke-width="14"/>
+    <path d="M128 112 C 150 112, 160 108, 174 102" stroke-width="14"/>
+    <circle cx="66" cy="118" r="18" stroke-width="14"/>
+    <circle cx="192" cy="96" r="18" stroke-width="14"/>
+    <circle cx="124" cy="58" r="22" stroke-width="14"/>
+  </g>
+  <path d="M44 190 H212 V202 H204 L192 226 Q190 232 184 232 H72 Q66 232 64 226 L52 202 H44 Z" fill="#C5C5C5"/>
+</svg>

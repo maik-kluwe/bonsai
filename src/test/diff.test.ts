@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { checkHunk, hunkBody, hunkPatch, parseDiff } from '../diff';
+import { checkHunk, hunkBody, hunkPatch, parseDiff, worktreeLine } from '../diff';
 
 const TWO_HUNKS = [
   'diff --git a/f.txt b/f.txt',
@@ -88,5 +88,38 @@ describe('hunkPatch', () => {
 
   test('throws for an unknown hunk (diff has changed)', () => {
     assert.throws(() => hunkPatch(parseDiff(TWO_HUNKS), 5), /Hunk/);
+  });
+});
+
+describe('worktreeLine', () => {
+  /** `git diff -U0` (index ↔ working copy) with the given hunk headers; the bodies do not matter. */
+  const zero = (...headers: string[]) => parseDiff(['diff --git a/f b/f', '--- a/f', '+++ b/f', ...headers.flatMap(h => [h, '-x', '+y'])].join('\n'));
+
+  test('no unstaged change: the line stays', () => {
+    assert.equal(worktreeLine(parseDiff(''), 7), 7);
+  });
+
+  test('lines before a hunk stay, lines after it move by what it added or removed', () => {
+    const d = zero('@@ -5,2 +5,4 @@', '@@ -20 +22,0 @@');
+    assert.equal(worktreeLine(d, 4), 4, 'before the first hunk');
+    assert.equal(worktreeLine(d, 7), 9, 'after the first hunk: two lines more');
+    assert.equal(worktreeLine(d, 19), 21, 'between the hunks');
+    assert.equal(worktreeLine(d, 21), 22, 'after the second hunk: one line less again');
+  });
+
+  test('lines inserted with nothing replaced ("-a,0") come after line a', () => {
+    const d = zero('@@ -3,0 +4,2 @@');
+    assert.equal(worktreeLine(d, 3), 3, 'the line before the insertion stays');
+    assert.equal(worktreeLine(d, 4), 6, 'the next one moves down by two');
+  });
+
+  test('a line in a replaced range goes to the start of what replaced it', () => {
+    assert.equal(worktreeLine(zero('@@ -10,3 +10,1 @@'), 11), 10);
+    assert.equal(worktreeLine(zero('@@ -2,1 +2,0 @@', '@@ -10,3 +9,5 @@'), 12), 9, 'after an earlier deletion');
+  });
+
+  test('a line whose range was deleted goes to the line that follows the gap', () => {
+    assert.equal(worktreeLine(zero('@@ -5,2 +4,0 @@'), 6), 5);
+    assert.equal(worktreeLine(zero('@@ -1,3 +0,0 @@'), 2), 1, 'at the start of the file');
   });
 });

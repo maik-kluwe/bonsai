@@ -10,6 +10,7 @@ import { READ_ONLY_TYPES, VIEW_TYPES, handleRepoMessage, isRepoMessage, repoHand
 import { TO_HOST_TYPES, type ToHost } from '../protocol';
 import { describeAction } from '../activityLog';
 import { t } from '../i18n';
+import { Status, type Change } from '../git';
 
 describe('message table', () => {
   test('every ToHost type is handled by the panel (VIEW_TYPES) or by repoHandlers, never by both', () => {
@@ -177,15 +178,64 @@ describe('files', () => {
     h.t.write('a.txt', 'changed\n');
     h.ui.confirmAnswer = false;
     await handleRepoMessage({ type: 'discard', paths: ['a.txt'] }, h.ctx);
-    assert.deepEqual(h.ui.asked, [`confirm: ${t('confirmDiscardFilesTrash', '"a.txt"')}`]);
+    // Only changed files: the question says nothing about new files
+    assert.deepEqual(h.ui.asked, [`confirm: ${t('confirmDiscardChanges', '"a.txt"')}`]);
     assert.deepEqual(h.t.status(), [' M a.txt']);
 
     h.ui.asked = [];
     h.ui.confirmAnswer = true;
-    h.ui.trashAnswer = false; // without a trash the question says that new files are deleted
     await handleRepoMessage({ type: 'discard', paths: ['a.txt', 'b.txt'] }, h.ctx);
-    assert.deepEqual(h.ui.asked, [`confirm: ${t('confirmDiscardFiles', t('nFiles', 2))}`]);
+    assert.deepEqual(h.ui.asked, [`confirm: ${t('confirmDiscardChanges', t('nFiles', 2))}`]);
     assert.deepEqual(h.t.status(), []);
+  });
+
+  test('discard mentions new files only when there are some: the trash, or deletion without one', async () => {
+    h.t.write('a.txt', 'changed\n');
+    h.t.write('n.txt', 'x\n');
+    h.ui.confirmAnswer = false;
+    await handleRepoMessage({ type: 'discard', paths: ['a.txt', 'n.txt'] }, h.ctx);
+    h.ui.trashAnswer = false;
+    await handleRepoMessage({ type: 'discard', paths: ['n.txt'] }, h.ctx);
+    assert.deepEqual(h.ui.asked, [
+      `confirm: ${t('confirmDiscardFilesTrash', t('nFiles', 2))}`,
+      `confirm: ${t('confirmDiscardFiles', '"n.txt"')}`,
+    ]);
+  });
+
+  test('discard reads the status once before it asks and acts on what it asked about; new and ignored files in the list of changes count as new', async () => {
+    // As vscode.git with `git.untrackedChanges` "mixed" (the default): new files among the changes of the working tree.
+    // vscode.git counts an ignored file it lists (Status.IGNORED) as new, too.
+    h.t.commitFile('.gitignore', '*.log\n');
+    h.t.write('a.txt', 'changed\n');
+    h.t.write('n.txt', 'x\n');
+    h.t.write('i.log', 'x\n');
+    const steps: string[] = [];
+    const status = h.repo.status.bind(h.repo);
+    h.repo.status = async () => {
+      steps.push('status');
+      await status();
+      const s = h.repo.state;
+      const mixed = s.untrackedChanges.map(ch => ({ ...ch, status: Status.UNTRACKED }));
+      s.untrackedChanges = [];
+      const ignored = { uri: { fsPath: path.join(h.t.dir, 'i.log') }, status: Status.IGNORED } as unknown as Change;
+      s.workingTreeChanges = [...s.workingTreeChanges, ...mixed, ...(existsSync(path.join(h.t.dir, 'i.log')) ? [ignored] : [])];
+    };
+    const confirm = h.ui.confirm.bind(h.ui);
+    h.ui.confirm = async (message: string, action: string) => { steps.push('confirm'); return confirm(message, action); };
+
+    await handleRepoMessage({ type: 'discard', paths: ['n.txt'] }, h.ctx);
+    await handleRepoMessage({ type: 'discard', paths: ['i.log'] }, h.ctx);
+    h.ui.trashAnswer = false;
+    await handleRepoMessage({ type: 'discard', paths: ['a.txt'] }, h.ctx);
+    assert.deepEqual(h.ui.asked, [
+      `confirm: ${t('confirmDiscardFilesTrash', '"n.txt"')}`,
+      `confirm: ${t('confirmDiscardFilesTrash', '"i.log"')}`,
+      `confirm: ${t('confirmDiscardChanges', '"a.txt"')}`,
+    ]);
+    assert.deepEqual(h.ui.trashed.map(f => path.basename(f)), ['n.txt', 'i.log'], 'in the trash');
+    assert.equal(readFileSync(path.join(h.t.dir, 'a.txt'), 'utf8'), 'a\n', 'a.txt discarded');
+    // One read before the question; the one after it updates the lists
+    assert.deepEqual(steps, ['status', 'confirm', 'status', 'status', 'confirm', 'status', 'status', 'confirm', 'status']);
   });
 
   test('discard puts new files in the trash; without one Git deletes them, and after a failed trash only when the user agrees', async () => {

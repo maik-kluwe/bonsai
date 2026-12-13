@@ -3,7 +3,7 @@ import { strict as assert } from 'assert';
 import type { ChangeItem } from '../changes';
 import type { CommitInfo } from '../gitService';
 import { GRAPH_MAX_LANES } from '../graph';
-import { WORKTREE, buildSnapshot, mergeInfo, snapshotSignature, type SnapshotInput } from '../snapshot';
+import { WORKTREE, buildSnapshot, mergeInfo, refsData, snapshotSignature, type SnapshotInput } from '../snapshot';
 import { TestRepo } from './helpers';
 
 const repos: TestRepo[] = [];
@@ -16,6 +16,14 @@ const commit = (hash: string, parents: string[] = []): CommitInfo => ({ hash, pa
 const input = (over: Partial<SnapshotInput> = {}): SnapshotInput => ({
   commits: [commit('c2', ['c1']), commit('c1')], refs: [], head: 'c2', currentBranch: 'main',
   staged: [], unstaged: [], worktreeSubject: n => `Lokale Änderungen (${n})`, now: 1000, ...over,
+});
+
+describe('refsData', () => {
+  test('takes the refs and what their list needs from the packet, nothing of the commits or the lists of changes', () => {
+    const refs = [{ kind: 'head' as const, name: 'main', hash: 'c2' }];
+    const s = buildSnapshot(input({ refs, unstaged: [item('a')], remotes: ['origin'], providers: { origin: 'github' } }));
+    assert.deepEqual(refsData(s), { type: 'refsData', refs, head: 'c2', currentBranch: 'main', changeCount: 1, remotes: ['origin'], providers: { origin: 'github' } });
+  });
 });
 
 describe('buildSnapshot', () => {

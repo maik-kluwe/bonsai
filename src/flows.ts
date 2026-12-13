@@ -331,8 +331,10 @@ export async function applyLines(c: FlowCtx, m: { path: string; staged: boolean;
  */
 export async function discardFiles(c: FlowCtx, paths: string[]): Promise<void> {
   const label = paths.length === 1 ? `"${paths[0]}"` : t('nFiles', paths.length);
-  if (!(await c.ui.confirm(t(c.ui.trashes() ? 'confirmDiscardFilesTrash' : 'confirmDiscardFiles', label), t('discard')))) return;
-  await c.repo.status(); // what each file is decides what happens to it, so it must be known as of now
+  // What each file is decides what happens to it, and the question says so: one read, before asking, for both. A file
+  // that changes while the question is open is treated as it was asked about. At worst one staged meanwhile goes to
+  // the trash; `git clean` leaves it alone, as one tracked by now, and `git checkout` refuses one no longer tracked.
+  await c.repo.status();
   const s = c.repo.state, root = c.repo.rootUri.fsPath;
   const submodules = new Set((s.submodules ?? []).map(m => repoRelative(root, path.join(root, m.path))));
   const status = new Map([...s.workingTreeChanges, ...s.untrackedChanges].map(ch => [repoRelative(root, ch.uri.fsPath), ch.status]));
@@ -343,6 +345,9 @@ export async function discardFiles(c: FlowCtx, paths: string[]): Promise<void> {
     else if (st === Status.UNTRACKED || st === Status.IGNORED) untracked.push(p);
     else if (st !== undefined) tracked.push(p);
   }
+  // The question mentions new files only when there are some among the paths
+  const question = !untracked.length ? 'confirmDiscardChanges' : c.ui.trashes() ? 'confirmDiscardFilesTrash' : 'confirmDiscardFiles';
+  if (!(await c.ui.confirm(t(question, label), t('discard')))) return;
   await removeUntracked(c, untracked);
   await c.svc.discardTracked(tracked);
   await c.svc.updateSubmodules(subs);

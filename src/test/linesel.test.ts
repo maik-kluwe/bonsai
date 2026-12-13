@@ -86,8 +86,8 @@ describe('wiring', () => {
   });
 
   test('paging: the host grows the log limit (the webview side is tested in nav.test.ts)', () => {
-    const panel = read('src/panel.ts');
-    assert.match(panel, /case 'loadMore':\s+this\.logLimit \+=/);
-    assert.match(panel, /more: log\.commits\.length >= this\.logLimit/);
+    const controller = read('src/controller.ts');
+    assert.match(controller, /case 'loadMore':\s+this\.logLimit \+=/);
+    assert.match(controller, /more: log\.commits\.length >= this\.logLimit/);
   });
 });

@@ -17,6 +17,9 @@ export class Prompts {
   /** A question waits for its answer. */
   get open(): boolean { return !!this.waiting; }
 
+  /** The id of the last question asked; while `open`, the one that waits. */
+  get lastId(): number { return this.id; }
+
   ask(question: Question): Promise<Answer | undefined> {
     this.cancel();
     return new Promise(resolve => {

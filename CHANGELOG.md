@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- The list of branches, remotes, tags and stashes is also a view of its own in the Activity Bar. A click shows the branch in the Bonsai tab, a double-click checks it out, and a right-click offers the menu of the sidebar.
+- The details of a commit or stash can move into a tab of their own, "Bonsai: Details", with the new button next to the arrow of the details pane, so they can go to another window or monitor; the tab follows the selection in the graph, and "Show here" brings them back.
+- Right-click a line in the diff of Local Changes to open the file in the editor at that line, as Fork's "Reveal Line in VS Code" does. A removed line opens where it stood, and a line of the staged diff lands in the right place even when the file has further unstaged changes.
+
+### Changed
+- The diff of a new (untracked) file shows "Stage" and "Discard" as in Fork. Both act on the whole file like the file menu: Discard asks first and moves the file to the trash.
+- The sidebar opens the folders on the way to the current branch when a repository is opened and whenever the current branch changes, as in Fork. A folder you close stays closed on a refresh or fetch, and a collapsed "Branches" group stays collapsed.
+- While the view of the branches in the Activity Bar can be seen, the Bonsai tab hides its own sidebar, which shows the same, and brings it back when the view is hidden or closed.
+
+### Fixed
+- The question before discarding changes mentions new files only when some of the files are new. For files that are only changed it no longer says that new files go to the trash.
+- After "Developer: Reload Window" or a restart of VS Code, the Bonsai tab and the details tab come back with their content instead of staying empty.
+- The pull window no longer jumps when "Loading…" or "Already up to date." appears or goes.
+- The tips of the buttons above a diff in Local Changes show beside the button and no longer cover "Stage hunk" and "Discard".
+- A commit with many branches and tags keeps part of its message in the graph; the badges that do not fit are cut, and the tooltip of the badges names them all.
+- In the staged diff, the context menu says "Open in editor at this line" instead of a line number that may differ in the working copy.
+- "Pull into", "Pull" and "Fast-forward" in the menu of a branch name the branch in quotes, as the other menu entries do.
+- The bar above a diff wraps its buttons in a narrow pane instead of running out of it.
+- The note "Shown in the tab "Bonsai: Details"" stays on one line in a narrow graph, and "Show here" stays visible.
+- A question from the view of the branches no longer gets lost or cancelled when the Bonsai tab is still loading; it shows once the tab is ready.
+- Closing the Bonsai tab empties the details tab instead of leaving the last commit there.
+- The question before discarding names the trash or the deletion for new files also when VS Code lists them among the changes (VS Code's default), and discarding runs one `git status` less.
+
 ## 0.7.0 - 2026-12-08
 
 ### Changed

@@ -2,11 +2,13 @@ import type { ActivityEntry } from './activityLog';
 import type { ParsedDiff } from './diff';
 import type { CheckoutPreview, CommitDetails, ConflictSide, GitService, PullPreview } from './gitService';
 import type { ImagePair } from './images';
-import type { Snapshot } from './snapshot';
+import type { RefsData, Snapshot } from './snapshot';
 
 /**
- * Messages between the extension host and the webview (media/main.js). This file is the contract: the host
- * is type-checked against it, and protocol.test.ts checks that main.js sends and handles exactly these types.
+ * Messages between the extension host and its webviews: the graph view (media/main.js), lists of the refs and the
+ * details tab. This
+ * file is the contract: the host is type-checked against it, and protocol.test.ts checks that main.js sends and
+ * handles exactly these types.
  */
 
 /**
@@ -67,7 +69,8 @@ export type ToHost = RepoStamp & (
   | { type: 'stashFiles'; paths: string[]; message: string }
   | { type: 'stage' | 'unstage' | 'discard'; paths: string[] }
   | { type: 'openChange'; path: string; staged: boolean }
-  | { type: 'openFile'; path: string }
+  /** `line` (from 1) puts the cursor there; with `staged` it counts in the index, and the host finds it in the working copy. */
+  | { type: 'openFile'; path: string; line?: number; staged?: boolean }
   | { type: 'loadDiff'; path: string; staged: boolean; /** Lines of context (git's -U); the default of 3 when absent */ context?: number }
   /** `context` is the one the shown diff was made with; `index` and `hunk` count in that diff, so it is required. `expect` is the body of that hunk on screen (`hunkBody`): the host refuses when the hunk at that position says something else by now. */
   | { type: 'hunk'; path: string; staged: boolean; index: number; action: 'stage' | 'unstage' | 'discard'; context: number; expect: string[] }
@@ -103,7 +106,46 @@ export type ToHost = RepoStamp & (
   /** The activity popup was opened and wants the log. */
   | { type: 'activity' }
   /** What the user answered to the question `id` of an `ask`; without a value they cancelled. */
-  | { type: 'answer'; id: number; value?: Answer });
+  | { type: 'answer'; id: number; value?: Answer }
+  /** From a list of the refs: the graph view shows this ref or view; the host opens it when it is closed. From the details tab: a parent commit. */
+  | { type: 'reveal'; target: RevealTarget }
+  /** From the graph view: the commit or stash its list has selected, or none; the host hands it to the details tab. */
+  | { type: 'selection'; selection: DetailsSelection | null }
+  /** The graph view's details pane moves into a tab of its own (opened, or brought to the front)… */
+  | { type: 'openDetails' }
+  /** … and back: the host closes that tab. */
+  | { type: 'closeDetails' });
+
+/** What the details tab shows: a commit, or a stash (`stash`, with its place in the list as `index`). */
+export interface DetailsSelection { hash: string; stash?: boolean; index?: number }
+
+/** A received selection with nothing but its known fields; null when it is none. */
+export function sanitizeSelection(v: unknown): DetailsSelection | null {
+  const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+  if (typeof o.hash !== 'string' || !o.hash) return null;
+  return {
+    hash: o.hash,
+    ...(o.stash === true && { stash: true }),
+    ...(typeof o.index === 'number' && Number.isInteger(o.index) && o.index >= 0 && { index: o.index }),
+  };
+}
+
+/** What a `reveal` shows: the commit of a ref (a stash whose base is not loaded in the details), a commit, or Local Changes or the commit list. */
+export type RevealTarget =
+  | { kind: 'ref'; refKind: 'head' | 'remote' | 'tag' | 'stash'; name: string; hash: string }
+  | { kind: 'commit'; hash: string }
+  | { kind: 'view'; view: 'changes' | 'graph' };
+
+/** A received target with nothing but its known fields; undefined when it is none. */
+export function sanitizeRevealTarget(v: unknown): RevealTarget | undefined {
+  const o = (typeof v === 'object' && v !== null ? v : {}) as Record<string, unknown>;
+  if (o.kind === 'view') return o.view === 'changes' || o.view === 'graph' ? { kind: 'view', view: o.view } : undefined;
+  if (o.kind === 'commit') return typeof o.hash === 'string' && o.hash ? { kind: 'commit', hash: o.hash } : undefined;
+  if (o.kind !== 'ref' || typeof o.name !== 'string' || typeof o.hash !== 'string') return undefined;
+  return o.refKind === 'head' || o.refKind === 'remote' || o.refKind === 'tag' || o.refKind === 'stash'
+    ? { kind: 'ref', refKind: o.refKind, name: o.name, hash: o.hash }
+    : undefined;
+}
 
 /** The text of a field, or the indexes of the chosen buttons or entries. */
 export type Answer = string | number[];
@@ -131,13 +173,35 @@ export const diffPayload = (d: ParsedDiff, images?: ImagePair): DiffPayload => (
   ...(images && { images }),
 });
 
-/** Host -> webview. */
-export type ToWebview = RepoStamp & (
+/** The repositories, and the one shown. */
+type ReposMessage = { type: 'repos'; repos: { root: string; name: string }[]; selected?: string };
+type ErrorMessage = { type: 'error'; message: string };
+/** Every list of the refs marks the new branch once it is in the data; the graph view also selects its commit. */
+type BranchCreatedMessage = { type: 'branchCreated'; name: string };
+type DetailsMessage = { type: 'details'; details: CommitDetails };
+/** Diff of one file of a commit, shown inline under the file in the details pane. */
+type FileDiffMessage = { type: 'fileDiff'; hash: string; path: string; /** As asked for, so the view can tell the answer from an outdated one */ context?: number; ignoreSpace?: boolean } & DiffPayload;
+/** The saved look of the diff toolbar, sent once the view is ready. */
+type LookMessage = { type: 'look'; look: LookState | undefined };
+
+/** Host -> webview: to the graph view, to a list of the refs or to the details tab (`kind` of the surface, routing.ts). */
+export type ToWebview = ToGraph | ToRefs | ToDetails;
+
+/** Host -> a list of the refs: the refs of the data packet (`RefsData`), the repositories, a new branch, and errors. */
+export type ToRefs = RepoStamp & (RefsData | ReposMessage | BranchCreatedMessage | ErrorMessage);
+
+/**
+ * Host -> the details tab (media/detailsview.js): what the graph view has selected, the answers to its own requests,
+ * the look of the diff toolbar, the repositories and errors.
+ */
+export type ToDetails = RepoStamp & (ReposMessage | { type: 'selection'; selection: DetailsSelection | null } | DetailsMessage | FileDiffMessage | LookMessage | ErrorMessage);
+
+/** Host -> the graph view (media/main.js). */
+export type ToGraph = RepoStamp & (
   | Snapshot
-  | { type: 'repos'; repos: { root: string; name: string }[]; selected?: string }
-  | { type: 'details'; details: CommitDetails }
-  /** Diff of one file of a commit, shown inline under the file in the details pane. */
-  | ({ type: 'fileDiff'; hash: string; path: string; /** As asked for, so the view can tell the answer from an outdated one */ context?: number; ignoreSpace?: boolean } & DiffPayload)
+  | ReposMessage
+  | DetailsMessage
+  | FileDiffMessage
   /** Diff of a local change, shown next to the lists. */
   | { type: 'diff'; path: string; staged: boolean; missing: true }
   | { type: 'diff'; path: string; staged: boolean; conflict: true; sides?: { ours: ConflictSide; theirs: ConflictSide } }
@@ -148,8 +212,11 @@ export type ToWebview = RepoStamp & (
   | { type: 'committed' }
   /** The whole log, newest first; sent when asked for and after every new entry. */
   | { type: 'activity'; entries: readonly ActivityEntry[] }
-  /** The saved look of the diff toolbar, sent once the view is ready. */
-  | { type: 'look'; look: LookState | undefined }
+  | LookMessage
+  /** Whether the details tab is open and visible: then the pane under the list only says so. */
+  | { type: 'detailsTab'; shown: boolean }
+  /** Whether a view of the refs is open and visible: then the sidebar, which shows the same, is hidden. */
+  | { type: 'refsView'; shown: boolean }
   /** The repository changed, the lists did not: a file on them may have, so the diff on screen is read again. */
   | { type: 'recheck' }
   /** What the checkout dialog shows. */
@@ -164,9 +231,10 @@ export type ToWebview = RepoStamp & (
   | { type: 'pullInfo'; update: true; failed: PullSource }
   /** An operation stopped on conflicts: which files, and what Git printed. */
   | { type: 'conflicts'; files: string[]; output: string }
-  /** The sidebar marks the new branch once it is in the data. */
-  | { type: 'branchCreated'; name: string }
-  | { type: 'error'; message: string });
+  | BranchCreatedMessage
+  /** What a list of the refs asked to show (ToHost `reveal`); the view waits for its first data packet. */
+  | { type: 'reveal'; target: RevealTarget }
+  | ErrorMessage);
 
 export type CheckoutMode = 'keep' | 'stash' | 'discard';
 
@@ -222,11 +290,38 @@ export const TO_HOST_TYPES = Object.keys({
   ready: 0, selectRepo: 0, refresh: 0, loadMore: 0, saveLook: 0, action: 0, fetch: 0, pullPrepare: 0, pull: 0, push: 0, openUrl: 0, details: 0, fileDiff: 0, openDiff: 0, checkout: 0, checkoutWith: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0, createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0,
   copy: 0, stashAction: 0, stashFiles: 0, stage: 0, unstage: 0, discard: 0, openChange: 0, openFile: 0, loadDiff: 0, hunk: 0, lines: 0,
   resolveUsing: 0, mergeEditor: 0, mergeInputs: 0, mergeResolve: 0, mergeAbort: 0, merge: 0, cherryPick: 0, revert: 0, reset: 0, rebase: 0, interactiveRebase: 0, interactiveRebaseOnto: 0, compareLocal: 0, copyCommitInfo: 0, savePatch: 0, rebaseContinue: 0, rebaseSkip: 0, commit: 0, lastMessage: 0, recentMessages: 0, activity: 0, answer: 0,
+  reveal: 0, selection: 0, openDetails: 0, closeDetails: 0,
 } satisfies Record<ToHost['type'], 0>);
 
-export const TO_WEBVIEW_TYPES = Object.keys({
-  data: 0, repos: 0, pushResult: 0, pullInfo: 0, conflicts: 0, branchCreated: 0, details: 0, fileDiff: 0, diff: 0, mergeInputs: 0, lastMessage: 0, recentMessages: 0, committed: 0, activity: 0, look: 0, recheck: 0, ask: 0, checkoutInfo: 0, error: 0,
-} satisfies Record<ToWebview['type'], 0>);
+/**
+ * What the host runs when a list of the refs sends it: what a list of branches, tags and stashes needs, its context
+ * menus (`ref`, `stash`, `dropBranch` in media/menus.js) included. Anything else from such a surface is ignored. The
+ * answers of the dialogs (`answer`, `checkoutWith`, `push`) come from the graph view, which shows the dialogs.
+ */
+export const REFS_TO_HOST_TYPES = Object.keys({
+  ready: 0, selectRepo: 0, refresh: 0, fetch: 0, pullPrepare: 0, checkout: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0,
+  createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0, stashAction: 0, merge: 0, rebase: 0, interactiveRebaseOnto: 0, copy: 0, reveal: 0,
+} satisfies Partial<Record<ToHost['type'], 0>>) as ToHost['type'][];
+
+/**
+ * What the host runs when the details tab sends it: its requests for a commit and its diffs, what its file menu
+ * (`detailFile` in media/menus.js) sends, the look of its toolbar, and `reveal` of a parent commit in the graph view.
+ * It selects nothing itself (the graph view does) and acts on nothing.
+ */
+export const DETAILS_TO_HOST_TYPES = Object.keys({
+  ready: 0, details: 0, fileDiff: 0, openDiff: 0, copy: 0, saveLook: 0, reveal: 0,
+} satisfies Partial<Record<ToHost['type'], 0>>) as ToHost['type'][];
+
+export const TO_GRAPH_TYPES = Object.keys({
+  data: 0, repos: 0, pushResult: 0, pullInfo: 0, conflicts: 0, branchCreated: 0, details: 0, fileDiff: 0, diff: 0, mergeInputs: 0, lastMessage: 0, recentMessages: 0, committed: 0, activity: 0, look: 0, recheck: 0, ask: 0, checkoutInfo: 0, reveal: 0, error: 0,
+  detailsTab: 0, refsView: 0,
+} satisfies Record<ToGraph['type'], 0>);
+
+export const TO_REFS_TYPES = Object.keys({ refsData: 0, repos: 0, branchCreated: 0, error: 0 } satisfies Record<ToRefs['type'], 0>);
+
+export const TO_DETAILS_TYPES = Object.keys({ repos: 0, selection: 0, details: 0, fileDiff: 0, look: 0, error: 0 } satisfies Record<ToDetails['type'], 0>);
+
+export const TO_WEBVIEW_TYPES = [...new Set([...TO_GRAPH_TYPES, ...TO_REFS_TYPES, ...TO_DETAILS_TYPES])];
 
 /** Cheap shape check for messages arriving from the webview: an object with a known `type`. Fields are not validated. */
 export const isToHost = (m: unknown): m is ToHost =>

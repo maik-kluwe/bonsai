@@ -14,18 +14,19 @@ export interface MessageCtx extends FlowCtx {
 
 /**
  * The messages the panel answers itself, because they are about the window, not the repository: choosing the
- * repository, paging the log, opening editors, the clipboard. Everything else is in `repoHandlers`.
+ * repository, paging the log, opening editors, the clipboard, showing a ref in the graph. Everything else is in `repoHandlers`.
  */
 export const VIEW_TYPES = [
   'ready', 'selectRepo', 'refresh', 'loadMore', 'saveLook', 'activity', 'copy', 'openDiff', 'openChange', 'openFile', 'loadDiff',
-  'mergeEditor', 'interactiveRebase', 'interactiveRebaseOnto', 'compareLocal', 'copyCommitInfo', 'openUrl', 'answer',
+  'mergeEditor', 'interactiveRebase', 'interactiveRebaseOnto', 'compareLocal', 'copyCommitInfo', 'openUrl', 'answer', 'reveal',
+  'selection', 'openDetails', 'closeDetails',
 ] as const satisfies readonly ToHost['type'][];
 
 /**
  * The messages that are not about the repository on screen, so their stamp (`root`) does not matter: everything else
  * the view sent for a repository it showed before a switch is dropped. `selectRepo` names the one to show next.
  */
-export const UNBOUND_TYPES: readonly ToHost['type'][] = ['ready', 'answer', 'selectRepo', 'saveLook', 'activity', 'copy'];
+export const UNBOUND_TYPES: readonly ToHost['type'][] = ['ready', 'answer', 'selectRepo', 'saveLook', 'activity', 'copy', 'openDetails', 'closeDetails'];
 
 export type ViewType = typeof VIEW_TYPES[number];
 export type RepoType = Exclude<ToHost['type'], ViewType>;
