@@ -28,6 +28,8 @@
   const { createConflictDialog } = /** @type {any} */ (window).BonsaiConflictDialog;
   const { createAskDialog } = /** @type {any} */ (window).BonsaiAskDialog;
   const { createCheckoutDialog } = /** @type {any} */ (window).BonsaiCheckoutDialog;
+  // The registry of those windows: what Escape closes, what a switch of the repository closes, what lies inside one (media/overlays.js)
+  const { createOverlays } = /** @type {any} */ (window).BonsaiOverlays;
   // The commit list's and sidebar's state: data packet, selection, filters, groups, loading more, shared with the tests (media/nav.js)
   const { createNav, WORKTREE } = /** @type {any} */ (window).BonsaiNav;
   // The sidebar's tree of refs as HTML, and what a double click or right click on an entry means (media/reftree.js)
@@ -122,6 +124,49 @@
   /** @param {HTMLElement} el @param {string} sel */
   const closest = (el, sel) => /** @type {HTMLElement | null} */ (el.closest(sel));
 
+  // ---------- Windows ----------
+
+  // Every window is registered here once, with its element, its state and how it closes. The order is Escape's: the first
+  // one that is open is the one Escape closes (the context menu goes before them, the Activity popup after). The
+  // registry closes them all when another repository is shown, and knows what lies inside one (the stray second click,
+  // below). What a window does with its buttons and fields stays in its own section.
+  const overlays = createOverlays();
+  const toHost = /** @type {(m: any) => void} */ (m => vscode.postMessage(m));
+
+  const askDlg = $('#askdlg');
+  const askDialog = createAskDialog({ t, esc, post: toHost });
+  // Closing a question cancels it; once it is answered the window only has to go (`hide`)
+  const askWin = overlays.register({ el: askDlg, isOpen: () => askDialog.isOpen, discard: () => askDialog.cancel() });
+
+  const coDlg = $('#codlg');
+  const coDialog = createCheckoutDialog({ t, esc, post: toHost });
+  const coWin = overlays.register({ el: coDlg, state: coDialog });
+
+  const stashDlg = $('#stashdlg');
+  const stashDialog = createStashDialog({ t, esc, post: toHost });
+  const stashWin = overlays.register({ el: stashDlg, state: stashDialog });
+
+  const pushDlg = $('#pushdlg');
+  const pushDialog = createPushDialog({ t, esc, post: toHost });
+  // The server's answer to a push is shown here after the dialog has let go of its state: open is what can be seen
+  const pushWin = overlays.register({ el: pushDlg, state: pushDialog, isOpen: () => !pushDlg.hidden });
+
+  const pullDlg = $('#pulldlg');
+  const pullDialog = createPullDialog({ t, esc, post: toHost });
+  const pullWin = overlays.register({ el: pullDlg, state: pullDialog });
+
+  const fetchDlg = $('#fetchdlg');
+  const fetchDialog = createFetchDialog({ t, esc, post: toHost });
+  const fetchWin = overlays.register({ el: fetchDlg, state: fetchDialog });
+
+  const conflictDlg = $('#conflictdlg');
+  const conflictDialog = createConflictDialog({ t, esc });
+  const conflictWin = overlays.register({ el: conflictDlg, state: conflictDialog });
+
+  const mergeDlg = $('#mergedlg');
+  const dialog = createMergeDialog({ post: toHost, createResolution });
+  const mergeWin = overlays.register({ el: mergeDlg, state: dialog });
+
   // ---------- Another repository ----------
 
   /**
@@ -138,8 +183,7 @@
     if (kind === 'first') return;
     menu.hidden = true;
     recentPending = false;
-    if (askDialog.isOpen) cancelAskDlg();
-    for (const close of [closeCoDlg, closeStashDlg, closePushDlg, closePullDlg, closeFetchDlg, closeConflictDlg, closeMergeDlg]) close();
+    overlays.closeAll();
     selection.clear();
     local.forget();
     lineSel.clear();
@@ -226,7 +270,7 @@
         // Only the note changes: the commit stays asked for, in case the error was about something else
         if (details.classList.contains('pending')) showDetailsNote('empty', t('detailsFailed'));
         // The inputs of the merge dialog may be what failed: a window that still loads would wait for good
-        if (dialog.isOpen && !dialog.state) closeMergeDlg();
+        if (dialog.isOpen && !dialog.state) mergeWin.close();
         showError(m.message);
         break;
     }
@@ -684,30 +728,20 @@
 
   // ---------- Merge dialog (as in Fork: theirs left, ours right, result below) ----------
 
-  const mergeDlg = $('#mergedlg');
-  const dialog = createMergeDialog({ post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)), createResolution });
   const REASONS = { deleted: 'reasonDeleted', binary: 'reasonBinary', large: 'reasonLarge' };
 
   function openMergeDlg(/** @type {string} */ path) {
     dialog.open(path);
-    mergeDlg.hidden = false;
     // Closable while it loads; the focus leaves the button that opened it, so that Enter does not open it once more
-    mergeDlg.innerHTML = `<div class="mdlg"><div class="mhead"><b>${t('mergeDialogTitle')}</b><span class="mfile">${esc(path)}</span><span class="grow"></span>`
-      + `<button data-mact="close" title="${t('cancel')}">✕</button></div><div class="mload">${t('mergeLoading')}</div></div>`;
-    /** @type {HTMLElement} */ (mergeDlg.querySelector('[data-mact="close"]')).focus();
-  }
-
-  function closeMergeDlg() {
-    dialog.close();
-    mergeDlg.hidden = true;
-    mergeDlg.innerHTML = '';
+    mergeWin.show(`<div class="mdlg"><div class="mhead"><b>${t('mergeDialogTitle')}</b><span class="mfile">${esc(path)}</span><span class="grow"></span>`
+      + `<button data-mact="close" title="${t('cancel')}">✕</button></div><div class="mload">${t('mergeLoading')}</div></div>`, '[data-mact="close"]');
   }
 
   function onMergeInputs(/** @type {any} */ m) {
     const answer = dialog.receive(m, { ours: nav.data.currentBranch ?? 'HEAD', theirs: nav.data.merge?.theirs ?? '' });
     if ('stale' in answer) return;
     if ('refused' in answer) {
-      closeMergeDlg();
+      mergeWin.close();
       showError(t('mergeNA', t(REASONS[answer.refused])));
       return;
     }
@@ -807,9 +841,9 @@
 
   mergeDlg.addEventListener('click', e => {
     const act = closest(/** @type {HTMLElement} */ (e.target), '[data-mact]')?.dataset.mact;
-    if (act === 'close') closeMergeDlg();
+    if (act === 'close') mergeWin.close();
     else if (!dialog.state) return;
-    else if (act === 'resolve') { if (dialog.resolve()) closeMergeDlg(); }
+    else if (act === 'resolve') { if (dialog.resolve()) mergeWin.close(); }
     else if (act === 'prev') showConflict(dialog.step(-1));
     else if (act === 'next') showConflict(dialog.step(1));
     else if (act === 'edit') {
@@ -1158,22 +1192,12 @@
 
   // ---------- Stash chosen files (as in Fork) ----------
 
-  const stashDlg = $('#stashdlg');
-  const stashDialog = createStashDialog({ t, esc, post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)) });
-
   function openStashDlg(/** @type {string[]} */ paths) {
     stashDialog.open(paths, nav.data);
-    stashDlg.innerHTML = stashDialog.html();
-    stashDlg.hidden = false;
-    /** @type {HTMLElement} */ ($('#smsg')).focus();
-  }
-  function closeStashDlg() {
-    stashDialog.close();
-    stashDlg.hidden = true;
-    stashDlg.innerHTML = '';
+    stashWin.show(stashDialog.html(), '#smsg');
   }
   function saveStash() {
-    if (stashDialog.save(/** @type {HTMLInputElement} */ ($('#smsg')).value)) closeStashDlg();
+    if (stashDialog.save(/** @type {HTMLInputElement} */ ($('#smsg')).value)) stashWin.close();
   }
   stashDlg.addEventListener('change', e => {
     const el = /** @type {HTMLInputElement} */ (e.target);
@@ -1183,7 +1207,7 @@
   });
   stashDlg.addEventListener('click', e => {
     const act = closest(/** @type {HTMLElement} */ (e.target), '[data-sact]')?.dataset.sact;
-    if (act === 'close') closeStashDlg();
+    if (act === 'close') stashWin.close();
     else if (act === 'save') saveStash();
   });
   stashDlg.addEventListener('keydown', e => {
@@ -1192,30 +1216,16 @@
 
   // ---------- Push (as in Fork) ----------
 
-  const pushDlg = $('#pushdlg');
-  const pushDialog = createPushDialog({ t, esc, post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)) });
-
-  function showPushDlg() {
-    pushDlg.innerHTML = pushDialog.html();
-    pushDlg.hidden = false;
-  }
   function openPushDlg(/** @type {string | undefined} */ branch = nav.data.currentBranch) {
     pushDialog.open(branch, nav.data);
-    showPushDlg();
-    /** @type {HTMLElement} */ (pushDlg.querySelector('[data-pact="push"]')).focus();
-  }
-  function closePushDlg() {
-    pushDialog.close();
-    pushDlg.hidden = true;
-    pushDlg.innerHTML = '';
+    pushWin.show(pushDialog.html(), '[data-pact="push"]');
   }
   function showPushResult(/** @type {string} */ output) {
-    pushDlg.innerHTML = pushDialog.resultHtml(output);
-    pushDlg.hidden = false;
+    pushWin.show(pushDialog.resultHtml(output));
   }
   pushDlg.addEventListener('change', e => {
     const el = /** @type {HTMLInputElement} */ (e.target);
-    if (el.id === 'pbranch') { pushDialog.setBranch(el.value); showPushDlg(); /** @type {HTMLElement} */ ($('#pbranch')).focus(); } // drawn anew, the box keeps the focus
+    if (el.id === 'pbranch') { pushDialog.setBranch(el.value); pushWin.show(pushDialog.html(), '#pbranch'); } // drawn anew, the box keeps the focus
     else if (el.id === 'ptarget') pushDialog.setTarget(Number(el.value));
     else if (el.dataset.popt) pushDialog.setOption(el.dataset.popt, el.checked);
   });
@@ -1224,34 +1234,24 @@
     const url = closest(el, '[data-url]')?.dataset.url;
     if (url) { e.preventDefault(); vscode.postMessage({ type: 'openUrl', url }); return; }
     const act = closest(el, '[data-pact]')?.dataset.pact;
-    if (act === 'close') closePushDlg();
-    else if (act === 'push' && pushDialog.push()) closePushDlg();
+    if (act === 'close') pushWin.close();
+    else if (act === 'push' && pushDialog.push()) pushWin.close();
   });
 
   // ---------- Pull and Fetch (as in Fork) ----------
-
-  const pullDlg = $('#pulldlg');
-  const pullDialog = createPullDialog({ t, esc, post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)) });
 
   /** How to find a field of the dialog again once it is drawn anew. */
   const pullField = (/** @type {Element | null} */ el) => (!(el instanceof HTMLElement) || !pullDlg.contains(el) ? ''
     : el.id ? `#${el.id}` : el.dataset.pullopt ? `[data-pullopt="${el.dataset.pullopt}"]` : el.dataset.pullact ? `[data-pullact="${el.dataset.pullact}"]` : '');
   /** Draws the dialog anew; the field the user was working with keeps the focus. */
   function showPullDlg(focus = pullField(document.activeElement)) {
-    pullDlg.innerHTML = pullDialog.html();
-    pullDlg.hidden = false;
-    if (focus) /** @type {HTMLElement | null} */ (pullDlg.querySelector(focus))?.focus();
+    pullWin.show(pullDialog.html(), focus);
   }
   /** The host has fetched and looked at the local changes: the dialog opens with what it found. */
   function openPullDlg(/** @type {any} */ info) {
     pullDialog.open(info);
     // Without a branch Pull is off: the list of branches is where to go on
     showPullDlg(pullDialog.canPull ? '[data-pullact="pull"]' : '#pullbranch');
-  }
-  function closePullDlg() {
-    pullDialog.close();
-    pullDlg.hidden = true;
-    pullDlg.innerHTML = '';
   }
   pullDlg.addEventListener('change', e => {
     const el = /** @type {HTMLInputElement} */ (e.target);
@@ -1263,130 +1263,81 @@
   });
   pullDlg.addEventListener('click', e => {
     const act = closest(/** @type {HTMLElement} */ (e.target), '[data-pullact]')?.dataset.pullact;
-    if (act === 'close') closePullDlg();
-    else if (act === 'pull' && pullDialog.pull()) closePullDlg();
+    if (act === 'close') pullWin.close();
+    else if (act === 'pull' && pullDialog.pull()) pullWin.close();
   });
 
-  const fetchDlg = $('#fetchdlg');
-  const fetchDialog = createFetchDialog({ t, esc, post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)) });
-
-  function showFetchDlg() {
-    fetchDlg.innerHTML = fetchDialog.html();
-    fetchDlg.hidden = false;
-  }
   function openFetchDlg() {
     fetchDialog.open(nav.data);
-    showFetchDlg();
-    /** @type {HTMLElement} */ (fetchDlg.querySelector('[data-fetchact="fetch"]')).focus();
-  }
-  function closeFetchDlg() {
-    fetchDialog.close();
-    fetchDlg.hidden = true;
-    fetchDlg.innerHTML = '';
+    fetchWin.show(fetchDialog.html(), '[data-fetchact="fetch"]');
   }
   fetchDlg.addEventListener('change', e => {
     const el = /** @type {HTMLInputElement} */ (e.target);
     if (el.id === 'fremote') { fetchDialog.setRemote(el.value); return; }
     if (el.dataset.fetchopt === 'all') {
       fetchDialog.setAll(el.checked);
-      showFetchDlg();
-      /** @type {HTMLElement} */ (fetchDlg.querySelector('[data-fetchopt="all"]')).focus();
+      fetchWin.show(fetchDialog.html(), '[data-fetchopt="all"]');
     }
   });
   fetchDlg.addEventListener('click', e => {
     const act = closest(/** @type {HTMLElement} */ (e.target), '[data-fetchact]')?.dataset.fetchact;
-    if (act === 'close') closeFetchDlg();
-    else if (act === 'fetch' && fetchDialog.fetch()) closeFetchDlg();
+    if (act === 'close') fetchWin.close();
+    else if (act === 'fetch' && fetchDialog.fetch()) fetchWin.close();
   });
 
   // ---------- Conflicts ----------
 
-  const conflictDlg = $('#conflictdlg');
-  const conflictDialog = createConflictDialog({ t, esc });
-
   function openConflictDlg(/** @type {{ files: string[], output: string }} */ conflicts) {
     conflictDialog.open(conflicts);
-    conflictDlg.innerHTML = conflictDialog.html();
-    conflictDlg.hidden = false;
-    /** @type {HTMLElement} */ (conflictDlg.querySelector('[data-cact="resolve"]')).focus();
-  }
-  function closeConflictDlg() {
-    conflictDialog.close();
-    conflictDlg.hidden = true;
-    conflictDlg.innerHTML = '';
+    conflictWin.show(conflictDialog.html(), '[data-cact="resolve"]');
   }
   conflictDlg.addEventListener('click', e => {
     const act = closest(/** @type {HTMLElement} */ (e.target), '[data-cact]')?.dataset.cact;
-    if (act === 'resolve') { closeConflictDlg(); setView('changes'); }
-    else if (act === 'close') closeConflictDlg();
+    if (act === 'resolve') { conflictWin.close(); setView('changes'); }
+    else if (act === 'close') conflictWin.close();
   });
 
   // ---------- Checkout with local changes ----------
 
-  const coDlg = $('#codlg');
-  const coDialog = createCheckoutDialog({ t, esc, post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)) });
-
-  function showCoDlg() {
-    coDlg.innerHTML = coDialog.html();
-    coDlg.hidden = false;
-  }
   function openCoDlg(/** @type {any} */ info) {
     coDialog.open(info);
-    showCoDlg();
-    /** @type {HTMLElement} */ (coDlg.querySelector('[data-coact="checkout"]')).focus();
-  }
-  function closeCoDlg() {
-    coDialog.close();
-    coDlg.hidden = true;
-    coDlg.innerHTML = '';
+    coWin.show(coDialog.html(), '[data-coact="checkout"]');
   }
   coDlg.addEventListener('change', e => {
     const mode = /** @type {HTMLElement} */ (e.target).dataset.comode;
     if (!mode) return;
     coDialog.setMode(mode);
-    showCoDlg(); // the hint changes with the choice
-    /** @type {HTMLElement} */ (coDlg.querySelector(`[data-comode="${mode}"]`)).focus();
+    coWin.show(coDialog.html(), `[data-comode="${mode}"]`); // the hint changes with the choice
   });
   coDlg.addEventListener('click', e => {
     const act = closest(/** @type {HTMLElement} */ (e.target), '[data-coact]')?.dataset.coact;
-    if (act === 'close') closeCoDlg();
-    else if (act === 'checkout' && coDialog.checkout()) closeCoDlg();
+    if (act === 'close') coWin.close();
+    else if (act === 'checkout' && coDialog.checkout()) coWin.close();
   });
   coDlg.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && /** @type {HTMLElement} */ (e.target).tagName === 'INPUT') { e.preventDefault(); if (coDialog.checkout()) closeCoDlg(); }
+    if (e.key === 'Enter' && /** @type {HTMLElement} */ (e.target).tagName === 'INPUT') { e.preventDefault(); if (coDialog.checkout()) coWin.close(); }
   });
 
   // ---------- Questions of the host ----------
 
-  const askDlg = $('#askdlg');
-  const askDialog = createAskDialog({ t, esc, post: /** @type {(m: any) => void} */ (m => vscode.postMessage(m)) });
   const askEntries = () => /** @type {HTMLInputElement[]} */ ([...askDlg.querySelectorAll('.aitem input')]);
 
   function openAskDlg(/** @type {number} */ id, /** @type {any} */ question) {
     askDialog.open(id, question);
-    askDlg.innerHTML = askDialog.html();
-    askDlg.hidden = false;
+    askWin.show(askDialog.html());
     const field = /** @type {HTMLInputElement | null} */ (askDlg.querySelector('#ainput, #afilter, .aitem input:checked, .aitem input, button.primary'));
     field?.focus();
     if (field?.id === 'ainput') field.select();
   }
-  function closeAskDlg() {
-    askDlg.hidden = true;
-    askDlg.innerHTML = '';
-  }
-  function cancelAskDlg() {
-    askDialog.cancel();
-    closeAskDlg();
-  }
   function submitAskDlg(button = 0) {
     const text = /** @type {HTMLInputElement | null} */ (askDlg.querySelector('#ainput'))?.value;
     const picked = askEntries().filter(i => i.checked).map(i => Number(i.dataset.i));
-    if (askDialog.submit({ button, text, picked })) closeAskDlg();
+    if (askDialog.submit({ button, text, picked })) askWin.hide();
   }
   askDlg.addEventListener('click', e => {
     const hit = closest(/** @type {HTMLElement} */ (e.target), '[data-askact]');
     if (hit?.dataset.askact === 'ok') submitAskDlg(Number(hit.dataset.n));
-    else if (hit?.dataset.askact === 'close') cancelAskDlg();
+    else if (hit?.dataset.askact === 'close') askWin.close();
   });
   // Enter in a field or on an entry presses the main button; a focused button does that on its own
   askDlg.addEventListener('keydown', e => {
@@ -1445,7 +1396,7 @@
 
   // A double click on a button that closes its window or menu: the second click lands on what lay under it, and must not
   // check out or stage anything there. Caught before anyone sees it, as the lists tell a double click by e.detail alone.
-  const inOverlay = (/** @type {EventTarget | null} */ el) => !!closest(/** @type {HTMLElement} */ (el), '[id$="dlg"], #menu');
+  const inOverlay = (/** @type {EventTarget | null} */ el) => overlays.contains(el) || !!closest(/** @type {HTMLElement} */ (el), '#menu');
   let begunInOverlay = false;
   const strayClick = (/** @type {MouseEvent} */ e) => e.detail > 1 && begunInOverlay && !inOverlay(e.target);
   window.addEventListener('mousedown', e => {
@@ -1459,15 +1410,7 @@
   window.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (!menu.hidden) menu.hidden = true;
-    else if (askDialog.isOpen) cancelAskDlg();
-    else if (coDialog.isOpen) closeCoDlg();
-    else if (stashDialog.isOpen) closeStashDlg();
-    else if (!pushDlg.hidden) closePushDlg();
-    else if (pullDialog.isOpen) closePullDlg();
-    else if (fetchDialog.isOpen) closeFetchDlg();
-    else if (conflictDialog.isOpen) closeConflictDlg();
-    else if (dialog.isOpen) closeMergeDlg();
-    else if (activity.isOpen) activity.close();
+    else if (!overlays.closeTopmost() && activity.isOpen) activity.close();
   });
 
   // ---------- Drag and drop of branches ----------

@@ -3,7 +3,7 @@
  * webviewAssets.test.ts checks that this list and media/ agree.
  */
 export const MAIN_SCRIPTS = [
-  'repostamp.js', 'lanes.js', 'mergeresolve.js', 'selection.js', 'commitbox.js', 'menus.js', 'linesel.js', 'avatar.js', 'activity.js',
+  'repostamp.js', 'overlays.js', 'lanes.js', 'mergeresolve.js', 'selection.js', 'commitbox.js', 'menus.js', 'linesel.js', 'avatar.js', 'activity.js',
   'mergebar.js', 'look.js', 'details.js', 'detailspane.js', 'localdiff.js', 'mergedialog.js', 'stashdialog.js', 'pushdialog.js', 'pulldialog.js', 'fetchdialog.js', 'conflictdialog.js', 'askdialog.js', 'checkoutdialog.js', 'reftree.js', 'nav.js', 'icons.js', 'imagediff.js', 'diffhtml.js', 'mergehtml.js', 'main.js',
 ] as const;
 
