@@ -8,8 +8,8 @@ import {
   parseCommitMeta, parseLog, parseNameStatus, parseRefs, parseStashList,
 } from './gitParse';
 import {
-  cherryPickArgs, mergeArgs, parsePreview, previewArgs, parseStagedRaw, rebaseArgs, replaySteps, resetArgs, restoreIndexInfo, revertArgs,
-  type MergeOption, type OperationKind, type ResetMode, type StagedEntry, type StateKind,
+  cherryPickArgs, mergeArgs, parsePreview, previewArgs, rebaseArgs, replaySteps, resetArgs, revertArgs,
+  type MergeOption, type OperationKind, type ResetMode, type StateKind,
   pushArgs, type PushOptions,
 } from './operations';
 import type { Repository } from './git';
@@ -17,6 +17,7 @@ import { parseDiff, worktreeLine } from './diff';
 import { LABEL_BASE, LABEL_OURS, LABEL_THEIRS, parseMergeFile, type ParsedMerge } from './merge';
 import { isInside } from './paths';
 import { t } from './i18n';
+import { Leftovers } from './leftovers';
 
 // The plan of an interactive rebase is shared with the dialog (media/rebaseplan.js)
 const { build: buildRebasePlan } = require('../media/rebaseplan.js') as {
@@ -105,13 +106,6 @@ export const gitOutput = (e: unknown): string => {
 const MARKERS: [StateKind, string][] = [
   ['merge', 'MERGE_HEAD'], ['cherryPick', 'CHERRY_PICK_HEAD'], ['revert', 'REVERT_HEAD'],
 ];
-
-/** What `.git/bonsai-rebase/staged.json` holds: the files staged before an autostash, which operation noted them, and HEAD then. */
-interface StagedNote {
-  op: 'merge' | 'rebase';
-  head: string;
-  entries: StagedEntry[];
-}
 
 /** The step of the todo list that sets a new message (media/rebaseplan.js), as Git notes it in rebase-merge/done. */
 const AMEND_STEP = /^(?:exec|x) git commit --amend --allow-empty -F "(.+)"$/;
@@ -230,10 +224,18 @@ const stashRef = (stash: number | string) => (typeof stash === 'number' ? `stash
 
 export class GitService {
   private readonly git: GitRunner;
+  private readonly leftovers: Leftovers;
 
   /** @param trace called after every Git command with what it printed (the activity log picks the ones that change something) */
   constructor(gitPath: string, private readonly repo: Repository, trace?: Trace) {
     this.git = new GitRunner(gitPath, repo.rootUri.fsPath, trace);
+    this.leftovers = new Leftovers({
+      root: this.root,
+      run: (args, stdin, okCodes) => this.run(args, stdin, okCodes),
+      rebaseRunning: async () => !!(await this.rebaseProgress(await this.gitDir())),
+      operationOpen: async () => !!(await this.mergeState()),
+      hasUnmerged: () => this.hasUnmerged(),
+    });
   }
 
   get root(): string {
@@ -551,10 +553,8 @@ export class GitService {
   async integrate(upstream: string, o: { rebase: boolean; autostash: boolean }): Promise<Outcome> {
     if (!(await this.behind(upstream))) return { conflicted: false };
     if (o.rebase) return this.rebase(upstream, o);
-    await this.refuseWhileRebasing();
-    await this.clearPlan();
-    if (o.autostash) await this.rememberStaged('merge');
-    return this.clearPlanWhenDone(await this.attemptOrClear(['merge', '--no-edit', ...(o.autostash ? ['--autostash'] : []), upstream]), 'merge');
+    await this.leftovers.begin('merge', o);
+    return this.leftovers.end(await this.attemptOrClear(['merge', '--no-edit', ...(o.autostash ? ['--autostash'] : []), upstream]), 'merge');
   }
 
   private async hasUnmerged(): Promise<boolean> {
@@ -600,15 +600,13 @@ export class GitService {
 
   /** Replays the current branch on top of `onto`. Stops with conflicts as a result; the rebase stays open (REBASE_HEAD). */
   async rebase(onto: string, o: { autostash: boolean }): Promise<Outcome> {
-    await this.refuseWhileRebasing();
-    await this.clearPlan();
-    if (o.autostash) await this.rememberStaged('rebase');
-    return this.clearPlanWhenDone(await this.attemptOrClear(rebaseArgs(onto, o)), 'rebase');
+    await this.leftovers.begin('rebase', o);
+    return this.leftovers.end(await this.attemptOrClear(rebaseArgs(onto, o)), 'rebase');
   }
 
   /** Continues a stopped rebase with the message Git proposes (no editor); may stop again at the next conflict. */
   async rebaseContinue(): Promise<Outcome> {
-    return this.clearPlanWhenDone(await this.attempt(['-c', 'core.editor=true', 'rebase', '--continue']), 'rebase', this.notedAt('ORIG_HEAD'));
+    return this.leftovers.end(await this.attempt(['-c', 'core.editor=true', 'rebase', '--continue']), 'rebase', 'ORIG_HEAD');
   }
 
   /**
@@ -626,101 +624,20 @@ export class GitService {
 
   /** Drops the commit the rebase is stuck on; may stop again at the next conflict. */
   async rebaseSkip(): Promise<Outcome> {
-    return this.clearPlanWhenDone(await this.attempt(['rebase', '--skip']), 'rebase', this.notedAt('ORIG_HEAD'));
+    return this.leftovers.end(await this.attempt(['rebase', '--skip']), 'rebase', 'ORIG_HEAD');
   }
 
-  /** Where the message files of an interactive rebase live; they must outlast a stop on conflicts. */
-  private async planDir(): Promise<string> {
-    return path.resolve(this.root, (await this.run(['rev-parse', '--git-path', 'bonsai-rebase'])).trim());
-  }
-
-  /**
-   * The plan directory belongs to the rebase that is running: a new rebase or pull must not clear it (Git would refuse
-   * the new one only after that). Throws a message for the user.
-   */
-  private async refuseWhileRebasing(): Promise<void> {
-    if (await this.rebaseProgress(await this.gitDir())) throw new Error(t('errRebaseRunning'));
-  }
-
-  private async clearPlan(): Promise<void> {
-    await fs.rm(await this.planDir(), { recursive: true, force: true });
-  }
-
-  /**
-   * Once the operation is over: staged files come back as staged, the leftovers go. Not while it waits for conflicts to
-   * be resolved, or after a failed command of the todo list; but conflicts from a stash that came back after the end of
-   * the operation leave nothing to wait for.
-   */
-  private async clearPlanWhenDone(o: Outcome, op: StagedNote['op'], ours?: (noted: string) => Promise<boolean>): Promise<Outcome> {
-    if (!(o.conflicted || o.stopped) || !(await this.mergeState())) {
-      await this.restoreStaged(op, ours);
-      await this.clearPlan();
-    }
-    return o;
-  }
-
-  /** Whether `rev` is the commit HEAD was on when the staged files were noted. */
-  private notedAt(rev: string): (noted: string) => Promise<boolean> {
-    return async noted => (await this.run(['rev-parse', '-q', '--verify', `${rev}^{commit}`], undefined, [1])).trim() === noted;
-  }
-
-  /**
-   * After a commit made in Bonsai: if it concluded a merge that a pull with autostash had stopped on conflicts, Git has
-   * just brought the stash back unstaged, and the noted files are staged again. A note that no running operation needs
-   * any more goes.
-   */
-  async afterCommit(): Promise<void> {
-    if (await this.mergeState()) return; // an amend during a rebase, say: the note belongs to the rebase
-    await this.restoreStaged('merge', async noted =>
-      await this.notedAt('HEAD^1')(noted) && !!(await this.run(['rev-parse', '-q', '--verify', 'HEAD^2'], undefined, [1])).trim());
-    await this.clearPlan();
+  /** After a commit made in Bonsai: the staged files of a concluded merge come back, a note nobody needs goes. */
+  afterCommit(): Promise<void> {
+    return this.leftovers.afterCommit();
   }
 
   /** A rebase that fails without starting leaves nothing behind that should outlast the error; a running one keeps its files. */
   private async attemptOrClear(args: string[], env?: NodeJS.ProcessEnv): Promise<Outcome> {
     try { return await this.attempt(args, env); } catch (e) {
-      if (!(await this.rebaseProgress(await this.gitDir()))) await this.clearPlan();
+      await this.leftovers.failedToStart();
       throw e;
     }
-  }
-
-  /**
-   * With --autostash Git brings the stash back with `stash apply`, which leaves everything unstaged (new files
-   * excepted). So the staged entries are noted before the rebase or merge, in the same directory as the other
-   * leftovers, and staged again afterwards. The note says which operation made it and where HEAD was, so that another
-   * operation (one started in a terminal, say) does not take it for its own.
-   */
-  private async rememberStaged(op: StagedNote['op']): Promise<void> {
-    const entries = parseStagedRaw(await this.run(['diff', '--cached', '--raw', '--no-abbrev', '-z', '--no-renames']));
-    if (!entries.length) return;
-    const head = (await this.run(['rev-parse', '-q', '--verify', 'HEAD'], undefined, [1])).trim();
-    const dir = await this.planDir();
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, 'staged.json'), JSON.stringify({ op, head, entries } satisfies StagedNote));
-  }
-
-  /**
-   * Stages the noted files again if the note is `op`'s. `ours` decides whether it is this run's, from the HEAD it
-   * noted; without it the caller is the run that made the note. Best effort: if anything is off (conflicts from the
-   * stash, changed files), the files simply stay unstaged.
-   */
-  private async restoreStaged(op: StagedNote['op'], ours?: (noted: string) => Promise<boolean>): Promise<void> {
-    try {
-      const note: StagedNote = JSON.parse(await fs.readFile(path.join(await this.planDir(), 'staged.json'), 'utf8'));
-      if (note.op !== op || (ours && !(await ours(note.head)))) return;
-      const { entries } = note;
-      if (!entries.length || await this.hasUnmerged()) return;
-      const heads = new Map<string, string>();
-      for (let i = 0; i < entries.length; i += 200) {
-        const chunk = entries.slice(i, i + 200).map(e => e.path); // ls-tree takes plain paths, not pathspecs
-        for (const rec of (await this.run(['ls-tree', '-z', 'HEAD', '--', ...chunk])).split('\0')) {
-          const m = /^\d+ \w+ ([0-9a-f]+)\t(.*)$/s.exec(rec);
-          if (m) heads.set(m[2], m[1]);
-        }
-      }
-      const info = restoreIndexInfo(entries, heads);
-      if (info) await this.run(['update-index', '-z', '--index-info'], info);
-    } catch { /* nothing noted, or not restorable */ }
   }
 
   /**
@@ -750,11 +667,7 @@ export class GitService {
    * nor a commit message needs an editor: see media/rebaseplan.js. Stops on conflicts as a result.
    */
   async interactiveRebase(base: string, entries: PlanEntry[], o: { autostash: boolean }): Promise<Outcome> {
-    await this.refuseWhileRebasing();
-    const dir = await this.planDir();
-    await fs.rm(dir, { recursive: true, force: true });
-    await fs.mkdir(dir, { recursive: true });
-    if (o.autostash) await this.rememberStaged('rebase');
+    const dir = (await this.leftovers.begin('rebase', { ...o, plan: true }))!;
     const slashes = (p: string) => p.replace(/\\/g, '/'); // Git's shell takes forward slashes on Windows, too
     const plan = buildRebasePlan(entries, n => slashes(path.join(dir, `message-${n}.txt`)));
     const todo = path.join(dir, 'todo');
@@ -766,7 +679,7 @@ export class GitService {
       ['-c', 'core.editor=true', 'rebase', '-i', ...(o.autostash ? ['--autostash'] : []), base],
       { GIT_SEQUENCE_EDITOR: `cp "${slashes(todo)}"` },
     );
-    return this.clearPlanWhenDone(outcome, 'rebase');
+    return this.leftovers.end(outcome, 'rebase');
   }
 
   /** Commits of `ref` that no ref except those in `without` reaches, so they are lost once those refs are gone. */
@@ -859,8 +772,7 @@ export class GitService {
     if (kind === 'rebase' || kind === 'merge') {
       // An abort puts the autostash back unstaged as well. HEAD is back where the merge started; after a rebase that is
       // ORIG_HEAD, which the rebase set when it started
-      await this.restoreStaged(kind, this.notedAt(kind === 'merge' ? 'HEAD' : 'ORIG_HEAD'));
-      await this.clearPlan();
+      await this.leftovers.afterAbort(kind);
     }
   }
 
