@@ -1,17 +1,15 @@
 // @ts-check
 (function () {
   const vscodeApi = acquireVsCodeApi();
-  /** The repository on screen, as the last `repos` named it; undefined before the first one. */
-  let shownRoot = /** @type {string | undefined} */ (undefined);
+  /** The repository on screen: stamps every message to the host with its root and drops answers about another one (media/repostamp.js). */
+  const stamp = /** @type {any} */ (window).BonsaiRepoStamp.createRepoStamp({ post: m => vscodeApi.postMessage(m) });
   /** Every message to the host names the repository on screen (`root`), so that the host can drop one sent for another. */
   const vscode = {
-    postMessage: (/** @type {any} */ m) => vscodeApi.postMessage(shownRoot === undefined ? m : { root: shownRoot, ...m }),
+    postMessage: (/** @type {any} */ m) => stamp.post(m),
     getState: () => vscodeApi.getState(),
     setState: (/** @type {any} */ s) => vscodeApi.setState(s),
   };
-  /** Root paths of one repository may differ in spelling: a trailing separator, the case on Windows (`sameRoot` in src/paths.ts). */
-  const rootKey = (/** @type {string} */ r) => { const s = r.replace(/[\\/]+$/, ''); return /^[a-z]:|\\/i.test(s) ? s.toLowerCase() : s; };
-  const sameRoot = (/** @type {string | undefined} */ a, /** @type {string | undefined} */ b) => a !== undefined && b !== undefined && rootKey(a) === rootKey(b);
+  const { sameRoot } = /** @type {any} */ (window).BonsaiRepoStamp;
   const ROW_H = 24;
   // Width calculation of the graph, shared with the tests (media/lanes.js)
   const { LANE_W, visibleLanes, rowLayout } = /** @type {any} */ (window).BonsaiLanes;
@@ -126,9 +124,6 @@
 
   // ---------- Another repository ----------
 
-  /** A `repos` has arrived; the first one only says which draft to show. */
-  let reposSeen = false;
-
   /**
    * `repos` names the repository to show. Another one than before closes every window, question and menu of the old
    * one and empties the graph, the selection, the diff and the details; the activity popup stays, it covers all
@@ -136,13 +131,11 @@
    * opened, say) changes nothing.
    */
   function showRepo(/** @type {string | undefined} */ root) {
-    if (reposSeen && (root === shownRoot || sameRoot(root, shownRoot))) return;
-    const switching = reposSeen;
-    reposSeen = true;
-    shownRoot = root;
+    const kind = stamp.enter(root); // the first one only says which draft to show
+    if (kind === 'same') return;
     prefill = createPrefill(); // as after a reload: a draft that is empty gets MERGE_MSG again
     showDraft();
-    if (!switching) return;
+    if (kind === 'first') return;
     menu.hidden = true;
     recentPending = false;
     if (askDialog.isOpen) cancelAskDlg();
@@ -174,7 +167,7 @@
   window.addEventListener('message', e => {
     const m = e.data;
     // An answer about a repository that is no longer shown (sent before the switch, or by a flow still running there)
-    if (m.root !== undefined && !sameRoot(m.root, shownRoot)) {
+    if (!stamp.accepts(m)) {
       if (m.type === 'committed') forgetDraft(m.root); // that message is in the commit now
       return;
     }
@@ -1116,7 +1109,7 @@
   };
   /** Where the draft of the repository on screen is kept: under its root ('' while there is none). */
   const draftKey = (/** @type {Record<string, any>} */ drafts) =>
-    shownRoot === undefined ? '' : Object.keys(drafts).find(k => sameRoot(k, shownRoot)) ?? shownRoot;
+    stamp.root === undefined ? '' : Object.keys(drafts).find(k => sameRoot(k, stamp.root)) ?? stamp.root;
   /** A commit in a repository that is not on screen took the message of its draft. */
   function forgetDraft(/** @type {string} */ root) {
     const drafts = { ...(vscode.getState()?.drafts ?? {}) };

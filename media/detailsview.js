@@ -5,17 +5,15 @@
 // src/protocol.ts, given by the page as `allowed`). A click on a parent commit selects it in the graph view (`reveal`).
 (function () {
   const vscodeApi = acquireVsCodeApi();
-  /** The repository on screen, as the last `repos` named it; undefined before the first one. */
-  let shownRoot = /** @type {string | undefined} */ (undefined);
+  /** The repository on screen (media/repostamp.js). */
+  const stamp = /** @type {any} */ (window).BonsaiRepoStamp.createRepoStamp({ post: m => vscodeApi.postMessage(m) });
   /** Every message to the host names the repository on screen (`root`), as in media/main.js. */
   const vscode = {
-    postMessage: (/** @type {any} */ m) => vscodeApi.postMessage(shownRoot === undefined ? m : { root: shownRoot, ...m }),
+    postMessage: (/** @type {any} */ m) => stamp.post(m),
     getState: () => vscodeApi.getState(),
     setState: (/** @type {any} */ s) => vscodeApi.setState(s),
   };
-  /** Root paths of one repository may differ in spelling: a trailing separator, the case on Windows (`sameRoot` in src/paths.ts). */
-  const rootKey = (/** @type {string} */ r) => { const s = r.replace(/[\\/]+$/, ''); return /^[a-z]:|\\/i.test(s) ? s.toLowerCase() : s; };
-  const sameRoot = (/** @type {string | undefined} */ a, /** @type {string | undefined} */ b) => a !== undefined && b !== undefined && rootKey(a) === rootKey(b);
+  const { sameRoot } = /** @type {any} */ (window).BonsaiRepoStamp;
 
   const w = /** @type {any} */ (window);
   const { ICONS } = w.BonsaiIcons;
@@ -77,7 +75,7 @@
     const same = !!next && !!selection && next.hash === selection.hash && pane.hash === next.hash;
     const moved = same && next?.index !== selection?.index;
     selection = next;
-    keep({ selection: next, root: shownRoot });
+    keep({ selection: next, root: stamp.root });
     if (same) { if (moved && pane.current && !details.classList.contains('empty')) view.renderPane(); return; }
     if (!next) { pane.clear(); view.showNote('empty', t('selectCommit')); return; }
     pane.want(next.hash, next.stash === true);
@@ -88,13 +86,10 @@
 
   // ---------- Messages from the extension host ----------
 
-  /** A `repos` has arrived. */
-  let reposSeen = false;
-
   window.addEventListener('message', e => {
     const m = e.data;
     // About a repository that is no longer shown
-    if (m.root !== undefined && !sameRoot(m.root, shownRoot)) return;
+    if (!stamp.accepts(m)) return;
     switch (m.type) {
       case 'repos': showRepo(m.selected); break;
       case 'selection': show(m.selection); break;
@@ -117,11 +112,9 @@
    * something there. The first one restores what the page kept, if it is about that repository.
    */
   function showRepo(/** @type {string | undefined} */ root) {
-    if (reposSeen && (root === shownRoot || sameRoot(root, shownRoot))) return;
-    const switching = reposSeen;
-    reposSeen = true;
-    shownRoot = root;
-    if (switching) {
+    const kind = stamp.enter(root);
+    if (kind === 'same') return;
+    if (kind === 'switch') {
       menu.hidden = true;
       errorEl.hidden = true;
       show(null);

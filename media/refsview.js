@@ -6,17 +6,14 @@
 // as Push…, which opens a window of the graph view. Questions and dialogs show in the graph view.
 (function () {
   const vscodeApi = acquireVsCodeApi();
-  /** The repository on screen, as the last `repos` named it; undefined before the first one. */
-  let shownRoot = /** @type {string | undefined} */ (undefined);
+  /** The repository on screen (media/repostamp.js). */
+  const stamp = /** @type {any} */ (window).BonsaiRepoStamp.createRepoStamp({ post: m => vscodeApi.postMessage(m) });
   /** Every message to the host names the repository on screen (`root`), as in media/main.js. */
   const vscode = {
-    postMessage: (/** @type {any} */ m) => vscodeApi.postMessage(shownRoot === undefined ? m : { root: shownRoot, ...m }),
+    postMessage: (/** @type {any} */ m) => stamp.post(m),
     getState: () => vscodeApi.getState(),
     setState: (/** @type {any} */ s) => vscodeApi.setState(s),
   };
-  /** Root paths of one repository may differ in spelling: a trailing separator, the case on Windows (`sameRoot` in src/paths.ts). */
-  const rootKey = (/** @type {string} */ r) => { const s = r.replace(/[\\/]+$/, ''); return /^[a-z]:|\\/i.test(s) ? s.toLowerCase() : s; };
-  const sameRoot = (/** @type {string | undefined} */ a, /** @type {string | undefined} */ b) => a !== undefined && b !== undefined && rootKey(a) === rootKey(b);
 
   const { createRefState, createRefTree } = /** @type {any} */ (window).BonsaiRefTree;
   const { ICONS, PROVIDERS } = /** @type {any} */ (window).BonsaiIcons;
@@ -52,15 +49,10 @@
   /** A branch just created, until the refs with it have come. */
   /** @type {string | null} */
   let newBranch = null;
-  let reposSeen = false;
 
   /** `repos` names the repository to show; another one than before empties the view until its refs come. */
   function showRepo(/** @type {string | undefined} */ root) {
-    if (reposSeen && (root === shownRoot || sameRoot(root, shownRoot))) return;
-    const switching = reposSeen;
-    reposSeen = true;
-    shownRoot = root;
-    if (!switching) return;
+    if (stamp.enter(root) !== 'switch') return;
     state.forget();
     dataSeen = false;
     changeCount = 0;
@@ -76,7 +68,7 @@
   window.addEventListener('message', e => {
     const m = e.data;
     // About a repository that is no longer shown
-    if (m.root !== undefined && !sameRoot(m.root, shownRoot)) return;
+    if (!stamp.accepts(m)) return;
     switch (m.type) {
       case 'repos': showRepo(m.selected); break;
       case 'refsData':

@@ -91,11 +91,8 @@ describe('contract with the scripts of the main view', () => {
     assert.match(read('../../src/controller.ts'), /buildSnapshot\(\{[^}]*\.\.\.remoteFields\(s\.remotes\)/);
   });
 
-  test('both sides name the repository: the view stamps every message in one place, and drops answers about another one first', () => {
+  test('only main.js talks to the host, through one handle', () => {
     assert.equal(mainJs.match(/acquireVsCodeApi\(\)/g)?.length, 1, 'one handle to the host');
-    assert.match(mainJs, /postMessage: \([^)]*\) => vscodeApi\.postMessage\(shownRoot === undefined \? m : \{ root: shownRoot, \.\.\.m \}\)/);
-    const handler = mainJs.slice(mainJs.indexOf("window.addEventListener('message'"));
-    assert.ok(handler.indexOf('!sameRoot(m.root, shownRoot)') < handler.indexOf('switch (m.type)'), 'the check comes before any case');
     for (const media of MAIN_SCRIPTS.filter(f => f !== 'main.js')) {
       assert.doesNotMatch(read(`../../media/${media}`), /acquireVsCodeApi/, `${media} posts through main.js`);
     }
@@ -135,14 +132,11 @@ describe('contract with the scripts of the details tab', () => {
     assert.deepEqual(matches(view.slice(start, end), /case '(\w+)'/g), unique(TO_DETAILS_TYPES));
   });
 
-  test('only detailsview.js talks to the host; it stamps every message as main.js does and drops answers about another repository first', () => {
+  test('only detailsview.js talks to the host; it posts through the stamp of repostamp.js (see repostamp.test.ts)', () => {
     assert.equal(view.match(/acquireVsCodeApi\(\)/g)?.length, 1, 'one handle to the host');
     for (const media of DETAILS_SCRIPTS.filter(f => f !== 'detailsview.js')) {
       assert.doesNotMatch(read(`../../media/${media}`), /acquireVsCodeApi/, `${media} posts through detailsview.js`);
     }
-    assert.match(view, /postMessage: \([^)]*\) => vscodeApi\.postMessage\(shownRoot === undefined \? m : \{ root: shownRoot, \.\.\.m \}\)/);
-    const handler = view.slice(view.indexOf("window.addEventListener('message'"));
-    assert.ok(handler.indexOf('!sameRoot(m.root, shownRoot)') > -1 && handler.indexOf('!sameRoot(m.root, shownRoot)') < handler.indexOf('switch (m.type)'), 'the check comes before any case');
   });
 
   test('what the tab, the pane and the menu of a file send is all a details tab may send', () => {
@@ -196,14 +190,11 @@ describe('contract with the scripts of the view of the refs', () => {
     assert.deepEqual(matches(view.slice(start, end), /case '(\w+)'/g), unique(TO_REFS_TYPES));
   });
 
-  test('only refsview.js talks to the host; it stamps every message as main.js does and drops answers about another repository first', () => {
+  test('only refsview.js talks to the host; it posts through the stamp of repostamp.js (see repostamp.test.ts)', () => {
     assert.equal(view.match(/acquireVsCodeApi\(\)/g)?.length, 1, 'one handle to the host');
     for (const media of REFS_SCRIPTS.filter(f => f !== 'refsview.js')) {
       assert.doesNotMatch(read(`../../media/${media}`), /acquireVsCodeApi/, `${media} posts through refsview.js`);
     }
-    assert.match(view, /postMessage: \([^)]*\) => vscodeApi\.postMessage\(shownRoot === undefined \? m : \{ root: shownRoot, \.\.\.m \}\)/);
-    const handler = view.slice(view.indexOf("window.addEventListener('message'"));
-    assert.ok(handler.indexOf('!sameRoot(m.root, shownRoot)') > -1 && handler.indexOf('!sameRoot(m.root, shownRoot)') < handler.indexOf('switch (m.type)'), 'the check comes before any case');
   });
 
   test('what the view, its double click and the menus it shows send is all a list of the refs may send', () => {
