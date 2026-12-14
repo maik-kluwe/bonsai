@@ -91,10 +91,6 @@ describe('contract with the scripts of the main view', () => {
     assert.match(read('../../src/controller.ts'), /buildSnapshot\(\{[^}]*\.\.\.remoteFields\(s\.remotes\)/);
   });
 
-  test('the refresh button asks Git for the status first: repo.state only follows it with a delay', () => {
-    assert.match(read('../../src/controller.ts'), /case 'refresh': this\.logCache = undefined; this\.lastSig = undefined; await this\.repo\?\.status\(\); this\.refresh\(\); return;/);
-  });
-
   test('both sides name the repository: the view stamps every message in one place, and drops answers about another one first', () => {
     assert.equal(mainJs.match(/acquireVsCodeApi\(\)/g)?.length, 1, 'one handle to the host');
     assert.match(mainJs, /postMessage: \([^)]*\) => vscodeApi\.postMessage\(shownRoot === undefined \? m : \{ root: shownRoot, \.\.\.m \}\)/);

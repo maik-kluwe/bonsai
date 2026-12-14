@@ -1,12 +1,12 @@
 import { execFileSync } from 'child_process';
 import { AsyncLocalStorage } from 'async_hooks';
-import { ActivityLog, ActivityRecorder, describeAction, formatCommand, isWriteCommand } from '../activityLog';
+import { ActivityLog } from '../activityLog';
+import { Dispatcher, recordCommand, viaApi } from '../dispatch';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import type { FetchOptions, Repository } from '../git';
-import { handleRepoMessage, isRepoMessage, READ_ONLY_TYPES, UNBOUND_TYPES } from '../messages';
-import { sameRoot } from '../paths';
+import { isRepoMessage } from '../messages';
 import { readLocalDiff, readSnapshot } from '../readSnapshot';
 import { Prompts } from '../prompts';
 import { DETAILS_TO_HOST_TYPES, REFS_TO_HOST_TYPES, sanitizeLook, sanitizeRevealTarget, sanitizeSelection, type DetailsSelection, type LookState, type ToHost, type ToWebview } from '../protocol';
@@ -28,9 +28,19 @@ export class Scenario {
   /** Messages of the view that only the window itself would answer: copy, open an editor and so on. */
   readonly windowMessages: ToHost[] = [];
   private pending: Promise<void>[] = [];
-  /** What the panel keeps of this session, and the action that is running: the same parts, put together as in panel.ts. */
-  private readonly activity = new ActivityLog();
-  private readonly current = new AsyncLocalStorage<ActivityRecorder | undefined>();
+  /** Titles of the actions whose message was meant for another repository and was dropped (the warning of the window). */
+  readonly dropped: string[] = [];
+  /** The way of a message is the controller's (dispatch.ts); only what needs the window or the state of the views is made here. */
+  private readonly dispatcher = new Dispatcher<Repository>({
+    shown: () => ({ repo: this.h.repo as unknown as Repository, root: this.h.t.dir }),
+    dropped: title => { this.dropped.push(title); },
+    own: m => this.own(m),
+    window: async () => undefined,
+    ctx: () => ({ ...this.h.ctx, api: viaApi, post: msg => this.send(msg) }),
+    post: m => this.send(m),
+    failed: message => { this.h.ui.errors.push(message); },
+    refresh: () => { this.pending.push(this.origin.run(undefined, () => this.refreshed())); },
+  }, new ActivityLog());
   private readonly extra: string[] = [];
 
   /** How many commits the view has asked for; `loadMore` raises it by `step`, as the panel does with `bonsai.maxCommits`. */
@@ -44,10 +54,7 @@ export class Scenario {
   constructor(opts: { logLimit?: number; dialogs?: boolean } = {}) {
     if (opts.dialogs) Object.assign(this.h.ui, this.prompts.ui);
     this.limit = this.step = opts.logLimit ?? 1000;
-    this.h.trace = (args, stdout, stderr, ok) => {
-      if (!isWriteCommand(args)) return;
-      this.current.getStore()?.commands.push({ command: formatCommand(args), output: [stdout, stderr].filter(x => x.trim()).join('\n'), ok });
-    };
+    this.h.trace = recordCommand;
     this.page = new WebviewPage(m => this.post(m));
     // A conflict dialog reaches the view as a message, as in the panel
     const conflicts = this.h.ui.conflicts.bind(this.h.ui);
@@ -133,11 +140,7 @@ export class Scenario {
   private post(stamped: ToHost, from: Surface['kind'] = 'graph'): void {
     if (from === 'refs' && !REFS_TO_HOST_TYPES.includes(stamped.type)) { this.refused.push(stamped); return; }
     if (from === 'details' && !DETAILS_TO_HOST_TYPES.includes(stamped.type)) { this.refused.push(stamped); return; }
-    // The view names the repository it shows (`root`); as the panel, drop what was meant for another one, then read the
-    // message without the stamp
-    if (stamped.root !== undefined && !UNBOUND_TYPES.includes(stamped.type) && !sameRoot(stamped.root, this.h.t.dir)) return;
-    const { root: _stamp, ...rest } = stamped;
-    const m = (stamped.type === 'selectRepo' ? stamped : rest) as ToHost;
+    const m = stamped;
     const surface = from === 'refs' ? this.refsSurface : from === 'details' ? this.detailsSurface : this.graphSurface;
     if (m.type === 'answer') this.prompts.answer(m.id, m.value);
     else this.pending.push(this.origin.run(surface, () => this.receive(m)));
@@ -162,69 +165,67 @@ export class Scenario {
     this.deliver(refsData(snapshot));
   }
 
-  /** What the panel does with a message of the view. */
+  /** The way of a message is the controller's (dispatch.ts); `own` answers what the views' state asks. */
   private async receive(m: ToHost): Promise<void> {
     await null; // the view says `ready` while it is still being built, before `page` is assigned
-    const desc = describeAction(m);
-    if (!desc) return this.handle(m);
-    const rec = new ActivityRecorder();
+    return this.dispatcher.receive(m);
+  }
+
+  /** After an action the controller reads the state again. */
+  private async refreshed(): Promise<void> {
     try {
-      await this.current.run(rec, () => this.handle(m, rec));
-    } finally {
-      if (this.activity.record(desc, path.basename(this.h.t.dir), rec)) this.send({ type: 'activity', entries: this.activity.entries });
+      await this.h.repo.status();
+      await this.snapshot();
+    } catch (e) {
+      this.h.ui.errors.push(String((e as Error).message ?? e));
     }
   }
 
-  private async handle(m: ToHost, rec?: ActivityRecorder): Promise<void> {
-    try {
-      const repos: ToWebview = { type: 'repos', repos: [{ root: this.h.t.dir, name: path.basename(this.h.t.dir) }], selected: this.h.t.dir };
-      const from = this.origin.getStore();
-      if (m.type === 'ready' && from?.kind === 'details') {
-        // As the controller: the repositories, the look and the selection, no read
-        this.deliver(repos, [from]);
-        this.deliver({ type: 'look', look: this.look }, [from]);
-        this.send({ type: 'selection', selection: this.selection });
-      } else if (m.type === 'ready') {
-        this.send(repos);
-        if (this.details) this.deliver({ type: 'detailsTab', shown: true }, [this.graphSurface]);
-        if (this.refs) this.deliver({ type: 'refsView', shown: true }, [this.graphSurface]);
-        await this.snapshot();
-      } else if (m.type === 'selection') {
-        this.selection = sanitizeSelection(m.selection);
-        this.send({ type: 'selection', selection: this.selection });
-      } else if (m.type === 'openDetails') {
-        if (!this.details) this.makeDetails();
-      } else if (m.type === 'closeDetails') {
-        this.dropDetails();
-      } else if (m.type === 'saveLook') {
-        this.look = sanitizeLook(m.look);
-        if (from?.kind === 'graph' && this.details) this.deliver({ type: 'look', look: this.look }, [this.detailsSurface]);
-      } else if (m.type === 'refresh' || m.type === 'loadMore') {
-        if (m.type === 'loadMore') this.limit += this.step;
-        await this.h.repo.status();
-        await this.snapshot();
-      } else if (m.type === 'loadDiff') {
-        const merge = await this.h.svc.mergeState();
-        this.send(await readLocalDiff(this.h.svc, this.h.repo as unknown as Repository, m.path, m.staged, m.context, merge?.hash));
-      } else if (isRepoMessage(m)) {
-        const api = <T>(call: Promise<T>): Promise<T> => { if (rec) rec.api = true; return call; };
-        await handleRepoMessage(m, { ...this.h.ctx, api, post: msg => this.send(msg) });
-        if (!READ_ONLY_TYPES.includes(m.type)) { await this.h.repo.status(); await this.snapshot(); }
-      } else if (m.type === 'activity') {
-        this.send({ type: 'activity', entries: this.activity.entries });
-      } else if (m.type === 'reveal') {
-        // The view of the refs asks the graph view to show something; the graph view here is always open and ready
-        const target = sanitizeRevealTarget(m.target);
-        if (target) this.send({ type: 'reveal', target });
-      } else {
-        this.windowMessages.push(m);
-      }
-    } catch (e) {
-      if (rec) rec.error ??= String((e as Error).message ?? e);
-      this.h.ui.errors.push(String((e as Error).message ?? e));
-      // As the panel: the view waits for the answer of a question that only reads
-      if ((READ_ONLY_TYPES as readonly string[]).includes(m.type)) this.send({ type: 'error', message: String((e as Error).message ?? e) });
+  /** What the controller answers itself, without the repository (`ownMessage` in controller.ts); the window's messages are only noted. */
+  private async own(m: ToHost): Promise<boolean> {
+    const repos: ToWebview = { type: 'repos', repos: [{ root: this.h.t.dir, name: path.basename(this.h.t.dir) }], selected: this.h.t.dir };
+    const from = this.origin.getStore();
+    if (m.type === 'ready' && from?.kind === 'details') {
+      // As the controller: the repositories, the look and the selection, no read
+      this.deliver(repos, [from]);
+      this.deliver({ type: 'look', look: this.look }, [from]);
+      this.send({ type: 'selection', selection: this.selection });
+    } else if (m.type === 'ready') {
+      this.send(repos);
+      if (this.details) this.deliver({ type: 'detailsTab', shown: true }, [this.graphSurface]);
+      if (this.refs) this.deliver({ type: 'refsView', shown: true }, [this.graphSurface]);
+      await this.snapshot();
+    } else if (m.type === 'selection') {
+      this.selection = sanitizeSelection(m.selection);
+      this.send({ type: 'selection', selection: this.selection });
+    } else if (m.type === 'openDetails') {
+      if (!this.details) this.makeDetails();
+    } else if (m.type === 'closeDetails') {
+      this.dropDetails();
+    } else if (m.type === 'saveLook') {
+      this.look = sanitizeLook(m.look);
+      if (from?.kind === 'graph' && this.details) this.deliver({ type: 'look', look: this.look }, [this.detailsSurface]);
+    } else if (m.type === 'refresh' || m.type === 'loadMore') {
+      if (m.type === 'loadMore') this.limit += this.step;
+      await this.h.repo.status();
+      await this.snapshot();
+    } else if (m.type === 'loadDiff') {
+      const merge = await this.h.svc.mergeState();
+      this.send(await readLocalDiff(this.h.svc, this.h.repo as unknown as Repository, m.path, m.staged, m.context, merge?.hash));
+    } else if (m.type === 'activity') {
+      this.send({ type: 'activity', entries: this.dispatcher.activity.entries });
+    } else if (m.type === 'reveal') {
+      // The view of the refs asks the graph view to show something; the graph view here is always open and ready
+      const target = sanitizeRevealTarget(m.target);
+      if (target) this.send({ type: 'reveal', target });
+    } else if (!isRepoMessage(m)) {
+      // Kept without the stamp, which only says which repository the view showed (`selectRepo` has its own `root`)
+      const { root: _stamp, ...rest } = m;
+      this.windowMessages.push((m.type === 'selectRepo' ? m : rest) as ToHost);
+    } else {
+      return false;
     }
+    return true;
   }
 
   /**

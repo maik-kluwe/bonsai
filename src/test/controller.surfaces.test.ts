@@ -13,6 +13,7 @@ import { Emitter, fakeContext, fakeGit, fakeWindow, inScm } from './fakeVscode';
 // fakeVscode.ts, the Git extension one FakeRepo over a real temporary repository.
 
 const { BonsaiController } = require('../controller') as typeof import('../controller');
+const { Dispatcher } = require('../dispatch') as typeof import('../dispatch');
 const { BonsaiPanel } = require('../panel') as typeof import('../panel');
 const { activate } = require('../extension') as typeof import('../extension');
 const { BonsaiDetailsPanel } = require('../detailsPanel') as typeof import('../detailsPanel');
@@ -29,13 +30,12 @@ class FakeSurface implements Surface {
   last<T extends ToWebview['type']>(type: T) { return this.got.filter(m => m.type === type).at(-1) as Extract<ToWebview, { type: T }> | undefined; }
 }
 
-// How many reads (load) and messages (onMessage) are running: the repository may only go once Git is done with it.
+// How many reads (load) and messages (Dispatcher.receive) are running: the repository may only go once Git is done with it.
 // `loads` counts the reads that started.
 let running = 0, loads = 0;
-const proto = BonsaiController.prototype as any;
-for (const name of ['load', 'onMessage']) {
-  const orig = proto[name];
-  proto[name] = async function (this: unknown, ...args: unknown[]) {
+for (const [proto, name] of [[BonsaiController.prototype, 'load'], [Dispatcher.prototype, 'receive']] as const) {
+  const orig = (proto as any)[name];
+  (proto as any)[name] = async function (this: unknown, ...args: unknown[]) {
     running++;
     if (name === 'load') loads++;
     try { return await orig.apply(this, args); } finally { running--; }
@@ -137,8 +137,8 @@ describe('the controller with a graph and a list view of the refs', () => {
       controller.receive({ type: 'refresh' }, graph);
       await until('data in the graph after detach', () => graph.got.filter(m => m.type === 'data').length > graphAtDetach);
       const handled: unknown[] = [];
-      const onMessage = (controller as any).onMessage;
-      (controller as any).onMessage = function (this: unknown, m: unknown) { handled.push(m); return onMessage.call(this, m); };
+      const onMessage = (controller as any).dispatcher.receive;
+      (controller as any).dispatcher.receive = function (this: unknown, m: unknown) { handled.push(m); return onMessage.call(this, m); };
       controller.receive({ type: 'details', hash: head }, refs);
       controller.receive({ type: 'deleteBranch', name: 'other' }, refs);
       assert.deepEqual(handled, [], 'messages of the list handled after detach');
@@ -228,8 +228,8 @@ describe('a list of the refs', () => {
     await h.repo.status();
     const controller = new BonsaiController(fakeContext(), fakeGit([h.repo as any]));
     const handled: string[] = [];
-    const onMessage = (controller as any).onMessage;
-    (controller as any).onMessage = function (this: unknown, m: { type: string }) { handled.push(m.type); return onMessage.call(this, m); };
+    const onMessage = (controller as any).dispatcher.receive;
+    (controller as any).dispatcher.receive = function (this: unknown, m: { type: string }) { handled.push(m.type); return onMessage.call(this, m); };
     try {
       const graph = new FakeSurface('graph');
       const refs = new FakeSurface('refs');
@@ -532,9 +532,16 @@ describe('the controller without a visible view', () => {
       await until('data after ready of a hidden graph', () => !!graph.last('data'));
       await settle();
       let n = loads;
+      // The refresh button asks Git for the status first: repo.state only follows it with a delay, so no read may start before
+      const readsWhenStatusEnded: number[] = [];
+      for (const r of [a, b]) {
+        const status = r.repo.status.bind(r.repo);
+        (r.repo as any).status = async () => { await status(); readsWhenStatusEnded.push(loads); };
+      }
       controller.receive({ type: 'refresh' }, refs);
       await until('a read after refresh of a hidden list', () => loads > n);
       await settle();
+      assert.deepEqual(readsWhenStatusEnded, [n], 'refresh read before Git had answered the status, or did not ask');
 
       // Not asked for
       n = loads;
@@ -963,8 +970,8 @@ describe('the details tab', () => {
     const state = stateEvents(h.repo);
     const controller = new BonsaiController(fakeContext(), fakeGit([h.repo as any]));
     const handled: string[] = [];
-    const onMessage = (controller as any).onMessage;
-    (controller as any).onMessage = function (this: unknown, m: { type: string }) { handled.push(m.type); return onMessage.call(this, m); };
+    const onMessage = (controller as any).dispatcher.receive;
+    (controller as any).dispatcher.receive = function (this: unknown, m: { type: string }) { handled.push(m.type); return onMessage.call(this, m); };
     try {
       const graph = new FakeSurface('graph');
       const refs = new FakeSurface('refs');

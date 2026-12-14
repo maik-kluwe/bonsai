@@ -3,7 +3,7 @@ import * as path from 'path';
 import { AsyncLocalStorage } from 'async_hooks';
 import type { API, Change, Repository } from './git';
 import { GitService, type CommitInfo, type MergeState, type RefInfo } from './gitService';
-import { preferredRepo, sameRepo, sameRoot } from './paths';
+import { preferredRepo, sameRepo } from './paths';
 import type { ChangeItem } from './changes';
 import { changeItems, readLocalDiff, remoteFields } from './readSnapshot';
 import { avatarHashes } from './avatars';
@@ -12,7 +12,7 @@ import { coalesced } from './coalesced';
 import {
   DETAILS_TO_HOST_TYPES, REFS_TO_HOST_TYPES, isToHost, sanitizeLook, sanitizeRevealTarget, sanitizeSelection, type DetailsSelection, type RevealTarget, type ToHost, type ToWebview,
 } from './protocol';
-import { READ_ONLY_TYPES, UNBOUND_TYPES, handleRepoMessage, type MessageCtx } from './messages';
+import { Dispatcher, currentAction, recordCommand, viaApi } from './dispatch';
 import { changeView, commitDiffRefs, compareRefs, type DiffSide } from './diffTargets';
 import { apiErrorMessage } from './operations';
 import { Prompts } from './prompts';
@@ -20,7 +20,7 @@ import { findChange } from './flows';
 import { vscodeUi } from './ui';
 import { t } from './i18n';
 import { openInteractiveRebase } from './rebasePanel';
-import { ActivityLog, ActivityRecorder, describeAction, formatCommand, isWriteCommand } from './activityLog';
+import { ActivityLog } from './activityLog';
 import { targets, type Surface } from './routing';
 
 /** Where the host keeps the look of the diff toolbar (globalState). */
@@ -28,9 +28,6 @@ const LOOK_KEY = 'bonsai.diffLook';
 
 /** What only the graph view shows of an action: its questions and its dialogs. */
 const DIALOGS: readonly ToWebview['type'][] = ['ask', 'checkoutInfo', 'pullInfo', 'pushResult', 'conflicts'];
-
-/** The activity log entry the running action belongs to; Git commands and API calls find it here without being passed it. */
-const currentAction = new AsyncLocalStorage<ActivityRecorder | undefined>();
 
 /** The repository that was shown when the message being handled arrived; its answers and questions are about that one. */
 const messageRepo = new AsyncLocalStorage<Repository | undefined>();
@@ -163,7 +160,7 @@ export class BonsaiController implements vscode.Disposable {
     if (!isToHost(m) || !this.surfaces.has(from)) return;
     if (from.kind === 'refs' && !REFS_TO_HOST_TYPES.includes(m.type)) return;
     if (from.kind === 'details' && !DETAILS_TO_HOST_TYPES.includes(m.type)) return;
-    void origin.run(from, () => messageRepo.run(this.repo, () => this.onMessage(m)));
+    void origin.run(from, () => messageRepo.run(this.repo, () => this.dispatcher.receive(m)));
   }
 
   /** The view is visible again: read soon. What changed while no view was visible has not been read. */
@@ -287,34 +284,13 @@ export class BonsaiController implements vscode.Disposable {
   }
 
   private service(): GitService | undefined {
-    return this.repo && new GitService(this.git.git.path, this.repo, (args, stdout, stderr, ok) => {
-      if (!isWriteCommand(args)) return;
-      currentAction.getStore()?.commands.push({ command: formatCommand(args), output: [stdout, stderr].filter(s => s.trim()).join('\n'), ok });
-    });
+    return this.repo && new GitService(this.git.git.path, this.repo, recordCommand);
   }
 
   /** Marks the running action as done through the Git extension API, whose command line we do not see. */
   private api<T>(call: Promise<T>): Promise<T> {
-    const rec = currentAction.getStore();
-    if (rec) rec.api = true;
     // The extension's errors only say "Failed to execute git"; the reason is in what Git printed
-    return call.catch(e => { throw new Error(apiErrorMessage(e)); });
-  }
-
-  /** Runs `fn` and adds what it did to the activity log. Errors are logged and thrown on. */
-  private async logged<T>(desc: { title: string; subtitle?: string }, fn: () => Promise<T>, repo = this.repo): Promise<T> {
-    const rec = new ActivityRecorder();
-    // The repository the action started in: another one may be shown by the time it ends
-    const name = repo ? path.basename(repo.rootUri.fsPath) : '';
-    try {
-      return await currentAction.run(rec, fn);
-    } catch (e) {
-      rec.error ??= String((e as Error).message ?? e);
-      throw e;
-    } finally {
-      const entry = activity.record(desc, name, rec);
-      if (entry) this.post({ type: 'activity', entries: activity.entries });
-    }
+    return viaApi(call).catch(e => { throw new Error(apiErrorMessage(e)); });
   }
 
   // ---------- Data ----------
@@ -412,111 +388,103 @@ export class BonsaiController implements vscode.Disposable {
 
   // ---------- Messages from the webview ----------
 
-  private async onMessage(m: ToHost): Promise<void> {
-    const described = describeAction(m);
-    // Sent for the repository the view showed before a switch, before the view had heard of it
-    if (m.root !== undefined && !UNBOUND_TYPES.includes(m.type) && !sameRoot(m.root, this.repo?.rootUri.fsPath)) {
-      if (described) void vscode.window.showWarningMessage(t('repoSwitched', described.title));
-      return;
-    }
-    // Runs again inside logged(); the recorder is then set and the message is handled for real
-    if (described && !currentAction.getStore()) return this.logged(described, () => this.onMessage(m)).catch(() => undefined);
-    const repo = this.repo;
-    try {
-      switch (m.type) {
-        case 'ready': {
-          // A page that loads anew: whatever it was asked is gone. Questions show in the graph only, so a list that loads
-          // anew leaves them, and so does the first page of a graph, which was never asked anything; it gets what was
-          // held for it (`heldDialogs`).
-          const from = origin.getStore();
-          const held = from?.kind === 'graph' ? this.heldDialogs.splice(0) : [];
-          if (from?.kind === 'graph') { if (this.readyGraphs.has(from)) this.prompts.cancel(); this.readyGraphs.add(from); }
-          const look: ToWebview = { type: 'look', look: this.ctx.globalState.get(LOOK_KEY) === undefined ? undefined : sanitizeLook(this.ctx.globalState.get(LOOK_KEY)) };
-          // The details tab reads nothing of the repository: it gets the repositories, the look and the selection
-          if (from?.kind === 'details') { this.post(this.reposMessage(), undefined, [from]); this.post(look, undefined, [from]); this.postSelection([from]); return; }
-          if (from?.kind === 'graph') {
-            this.post(look, undefined, [from]);
-            this.post({ type: 'detailsTab', shown: this.detailsShown }, undefined, [from]);
-            this.post({ type: 'refsView', shown: this.refsShown }, undefined, [from]);
-          }
-          this.pickRepo(undefined, true);
-          // After `repos`, before the data packet: the page keeps it until that has come
-          const pending = from?.kind === 'graph' ? this.pendingReveal : undefined;
-          if (pending) { this.pendingReveal = undefined; this.post(pending.msg, pending.repo); }
-          // A question answered or given up meanwhile is not shown
-          for (const d of held) if (d.msg.type !== 'ask' || (this.prompts.open && d.msg.id === this.prompts.lastId)) this.post(d.msg, d.repo);
-          return;
-        }
-        case 'reveal': { const target = sanitizeRevealTarget(m.target); if (target) this.reveal(target); return; }
-        case 'selection':
-          this.selection = { sel: sanitizeSelection(m.selection), repo: messageRepo.getStore() };
-          this.postSelection();
-          return;
-        case 'openDetails': this.openDetails?.(); return;
-        case 'closeDetails': this.closeDetails?.(); return;
-        case 'answer': this.prompts.answer(m.id, m.value); return;
-        case 'saveLook': {
-          const look = sanitizeLook(m.look);
-          await this.ctx.globalState.update(LOOK_KEY, look);
-          // The details tabs follow the look of the graph view at once; the graph view takes theirs with its next `ready`
-          // (a look that changes under it would drop the diff it is waiting for)
-          const from = origin.getStore();
-          if (from?.kind === 'graph') this.post({ type: 'look', look }, undefined, [...this.surfaces].filter(s => s.kind === 'details'));
-          return;
-        }
-        case 'activity': this.post({ type: 'activity', entries: activity.entries }); return;
-        case 'refresh': this.logCache = undefined; this.lastSig = undefined; await this.repo?.status(); this.refresh(); return;
-        case 'selectRepo': this.pickRepo(m.root, true); return;
-        case 'loadMore':
-          this.logLimit += vscode.workspace.getConfiguration('bonsai').get<number>('maxCommits', 1000);
-          this.refresh();
-          return;
-        case 'copy': await vscode.env.clipboard.writeText(m.text); return;
-      }
-      if (!repo) return;
+  /** The way of a message that needs no VS Code (stamp, log, run, refresh) is in dispatch.ts; what is left is here. */
+  private readonly dispatcher = new Dispatcher<Repository>({
+    shown: () => this.repo && { repo: this.repo, root: this.repo.rootUri.fsPath },
+    dropped: title => void vscode.window.showWarningMessage(t('repoSwitched', title)),
+    own: m => this.ownMessage(m),
+    window: (m, repo) => this.windowMessage(m, repo),
+    ctx: repo => ({
+      ui: { ...vscodeUi, ...this.prompts.ui, conflicts: async (output, files) => this.post({ type: 'conflicts', files, output }) },
+      svc: this.service()!, repo,
+      api: call => this.api(call), progress: (title, fn) => this.withProgress(title, fn), post: msg => this.post(msg),
+      memory: { get: key => this.ctx.globalState.get(key), set: (key, value) => Promise.resolve(this.ctx.globalState.update(key, value)) },
+    }),
+    post: m => this.post(m),
+    failed: message => void vscode.window.showErrorMessage(`Bonsai: ${message}`),
+    refresh: () => void this.refresh(),
+  }, activity);
 
-      switch (m.type) {
-        case 'openDiff': {
-          // The git: provider throws "file not found" for paths that do not exist in the ref: commitDiffRefs uses the empty tree there
-          const { left: leftRef, right: rightRef } = commitDiffRefs(m);
-          const left = this.git.toGitUri(vscode.Uri.joinPath(repo.rootUri, m.oldPath ?? m.path), leftRef);
-          const right = this.git.toGitUri(vscode.Uri.joinPath(repo.rootUri, m.path), rightRef);
-          await vscode.commands.executeCommand('vscode.diff', left, right, `${path.basename(m.path)} (${m.hash.slice(0, 7)})`, { preview: true });
-          return;
+  /** What is about the views and the state of the controller, not about the repository: no refresh follows. */
+  private async ownMessage(m: ToHost): Promise<boolean> {
+    switch (m.type) {
+      case 'ready': {
+        // A page that loads anew: whatever it was asked is gone. Questions show in the graph only, so a list that loads
+        // anew leaves them, and so does the first page of a graph, which was never asked anything; it gets what was
+        // held for it (`heldDialogs`).
+        const from = origin.getStore();
+        const held = from?.kind === 'graph' ? this.heldDialogs.splice(0) : [];
+        if (from?.kind === 'graph') { if (this.readyGraphs.has(from)) this.prompts.cancel(); this.readyGraphs.add(from); }
+        const look: ToWebview = { type: 'look', look: this.ctx.globalState.get(LOOK_KEY) === undefined ? undefined : sanitizeLook(this.ctx.globalState.get(LOOK_KEY)) };
+        // The details tab reads nothing of the repository: it gets the repositories, the look and the selection
+        if (from?.kind === 'details') { this.post(this.reposMessage(), undefined, [from]); this.post(look, undefined, [from]); this.postSelection([from]); return true; }
+        if (from?.kind === 'graph') {
+          this.post(look, undefined, [from]);
+          this.post({ type: 'detailsTab', shown: this.detailsShown }, undefined, [from]);
+          this.post({ type: 'refsView', shown: this.refsShown }, undefined, [from]);
         }
-        case 'openChange': await this.openChange(repo, m.path, m.staged); return;
-        case 'openUrl': if (/^https?:\/\//i.test(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url, true)); return;
-        case 'openFile': await this.openFile(repo, m.path, m.line, m.staged); return;
-        case 'loadDiff': await this.loadDiff(repo, m.path, m.staged, m.context); return;
-        case 'mergeEditor': await vscode.commands.executeCommand('git.openMergeEditor', vscode.Uri.joinPath(repo.rootUri, m.path)); return;
-        // Opening the dialog changes nothing; starting the rebase from it is what lands in the activity log
-        case 'interactiveRebase': await openInteractiveRebase(this.ctx.extensionUri, this.service()!, repo, await this.service()!.rebaseRange(m.hash),
-          run => this.logged({ title: 'Interactive rebase', subtitle: m.hash.slice(0, 7) }, run, repo)); break;
-        case 'interactiveRebaseOnto': await openInteractiveRebase(this.ctx.extensionUri, this.service()!, repo, await this.service()!.rebaseRangeOnto(m.ref),
-          run => this.logged({ title: 'Interactive rebase', subtitle: m.ref }, run, repo)); break;
-        case 'compareLocal': await this.compareLocal(repo, m.hash); return;
-        case 'copyCommitInfo': await vscode.env.clipboard.writeText(await this.service()!.commitInfo(m.hash)); return;
-        // Every other type acts on the repository: messages.ts. The type checker leaves exactly those here.
-        default: {
-          const c: MessageCtx = {
-            ui: { ...vscodeUi, ...this.prompts.ui, conflicts: async (output, files) => this.post({ type: 'conflicts', files, output }) },
-            svc: this.service()!, repo,
-            api: call => this.api(call), progress: (title, fn) => this.withProgress(title, fn), post: msg => this.post(msg),
-            memory: { get: key => this.ctx.globalState.get(key), set: (key, value) => Promise.resolve(this.ctx.globalState.update(key, value)) },
-          };
-          await handleRepoMessage(m, c);
-          if (READ_ONLY_TYPES.includes(m.type)) return;
-        }
+        this.pickRepo(undefined, true);
+        // After `repos`, before the data packet: the page keeps it until that has come
+        const pending = from?.kind === 'graph' ? this.pendingReveal : undefined;
+        if (pending) { this.pendingReveal = undefined; this.post(pending.msg, pending.repo); }
+        // A question answered or given up meanwhile is not shown
+        for (const d of held) if (d.msg.type !== 'ask' || (this.prompts.open && d.msg.id === this.prompts.lastId)) this.post(d.msg, d.repo);
+        return true;
       }
-    } catch (e) {
-      const rec = currentAction.getStore();
-      if (rec) rec.error = String((e as Error).message ?? e);
-      vscode.window.showErrorMessage(`Bonsai: ${(e as Error).message ?? e}`);
-      // The view waits for the answer of a question that only reads (details, the inputs of the merge dialog …): it is told
-      if ((READ_ONLY_TYPES as readonly string[]).includes(m.type)) this.post({ type: 'error', message: String((e as Error).message ?? e) });
+      case 'reveal': { const target = sanitizeRevealTarget(m.target); if (target) this.reveal(target); return true; }
+      case 'selection':
+        this.selection = { sel: sanitizeSelection(m.selection), repo: messageRepo.getStore() };
+        this.postSelection();
+        return true;
+      case 'openDetails': this.openDetails?.(); return true;
+      case 'closeDetails': this.closeDetails?.(); return true;
+      case 'answer': this.prompts.answer(m.id, m.value); return true;
+      case 'saveLook': {
+        const look = sanitizeLook(m.look);
+        await this.ctx.globalState.update(LOOK_KEY, look);
+        // The details tabs follow the look of the graph view at once; the graph view takes theirs with its next `ready`
+        // (a look that changes under it would drop the diff it is waiting for)
+        const from = origin.getStore();
+        if (from?.kind === 'graph') this.post({ type: 'look', look }, undefined, [...this.surfaces].filter(s => s.kind === 'details'));
+        return true;
+      }
+      case 'activity': this.post({ type: 'activity', entries: activity.entries }); return true;
+      case 'refresh': this.logCache = undefined; this.lastSig = undefined; await this.repo?.status(); this.refresh(); return true;
+      case 'selectRepo': this.pickRepo(m.root, true); return true;
+      case 'loadMore':
+        this.logLimit += vscode.workspace.getConfiguration('bonsai').get<number>('maxCommits', 1000);
+        this.refresh();
+        return true;
+      case 'copy': await vscode.env.clipboard.writeText(m.text); return true;
     }
-    // No waiting: what the action changed is known by now. The reading commands are not part of the action.
-    void currentAction.run(undefined, () => this.refresh());
+    return false;
+  }
+
+  /** What needs the window: editors, the clipboard, the rebase dialog. */
+  private async windowMessage(m: ToHost, repo: Repository): Promise<'done' | 'refresh' | undefined> {
+    switch (m.type) {
+      case 'openDiff': {
+        // The git: provider throws "file not found" for paths that do not exist in the ref: commitDiffRefs uses the empty tree there
+        const { left: leftRef, right: rightRef } = commitDiffRefs(m);
+        const left = this.git.toGitUri(vscode.Uri.joinPath(repo.rootUri, m.oldPath ?? m.path), leftRef);
+        const right = this.git.toGitUri(vscode.Uri.joinPath(repo.rootUri, m.path), rightRef);
+        await vscode.commands.executeCommand('vscode.diff', left, right, `${path.basename(m.path)} (${m.hash.slice(0, 7)})`, { preview: true });
+        return 'done';
+      }
+      case 'openChange': await this.openChange(repo, m.path, m.staged); return 'done';
+      case 'openUrl': if (/^https?:\/\//i.test(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url, true)); return 'done';
+      case 'openFile': await this.openFile(repo, m.path, m.line, m.staged); return 'done';
+      case 'loadDiff': await this.loadDiff(repo, m.path, m.staged, m.context); return 'done';
+      case 'mergeEditor': await vscode.commands.executeCommand('git.openMergeEditor', vscode.Uri.joinPath(repo.rootUri, m.path)); return 'done';
+      // Opening the dialog changes nothing; starting the rebase from it is what lands in the activity log
+      case 'interactiveRebase': await openInteractiveRebase(this.ctx.extensionUri, this.service()!, repo, await this.service()!.rebaseRange(m.hash),
+        run => this.dispatcher.logged({ title: 'Interactive rebase', subtitle: m.hash.slice(0, 7) }, run, repo.rootUri.fsPath)); return 'refresh';
+      case 'interactiveRebaseOnto': await openInteractiveRebase(this.ctx.extensionUri, this.service()!, repo, await this.service()!.rebaseRangeOnto(m.ref),
+        run => this.dispatcher.logged({ title: 'Interactive rebase', subtitle: m.ref }, run, repo.rootUri.fsPath)); return 'refresh';
+      case 'compareLocal': await this.compareLocal(repo, m.hash); return 'done';
+      case 'copyCommitInfo': await vscode.env.clipboard.writeText(await this.service()!.commitInfo(m.hash)); return 'done';
+      default: return undefined;
+    }
   }
 
   /**

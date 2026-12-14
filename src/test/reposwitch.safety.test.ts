@@ -17,16 +17,16 @@ import { Emitter, fakeContext, fakeGit, fakeWindow, inScm } from './fakeVscode';
 
 const { BonsaiPanel } = require('../panel') as typeof import('../panel');
 const { BonsaiController } = require('../controller') as typeof import('../controller');
+const { Dispatcher } = require('../dispatch') as typeof import('../dispatch');
 const { FlowHarness } = require('./flowHarness') as typeof import('./flowHarness');
 const { WebviewPage } = require('./dom') as typeof import('./dom');
 const { handleRepoMessage } = require('../messages') as typeof import('../messages');
 
-// What is running in the panel: reads (load) and messages of the view (onMessage)
+// What is running in the panel: reads (load) and messages of the view (Dispatcher.receive)
 let loads = 0, messages = 0;
-const proto = BonsaiController.prototype as any;
-for (const [name, inc] of [['load', (n: number) => { loads += n; }], ['onMessage', (n: number) => { messages += n; }]] as const) {
-  const orig = proto[name];
-  proto[name] = async function (this: unknown, ...args: unknown[]) { inc(1); try { return await orig.apply(this, args); } finally { inc(-1); } };
+for (const [proto, name, inc] of [[BonsaiController.prototype, 'load', (n: number) => { loads += n; }], [Dispatcher.prototype, 'receive', (n: number) => { messages += n; }]] as const) {
+  const orig = (proto as any)[name];
+  (proto as any)[name] = async function (this: unknown, ...args: unknown[]) { inc(1); try { return await orig.apply(this, args); } finally { inc(-1); } };
 }
 
 /** The panel with two repositories A and B; A is selected in Source Control at the start. */
