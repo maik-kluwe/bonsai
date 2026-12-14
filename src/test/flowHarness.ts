@@ -4,12 +4,12 @@ import { Status, type Change, type Repository } from '../git';
 import { GitService } from '../gitService';
 import type { Trace } from '../gitRunner';
 import type { MessageCtx } from '../messages';
-import type { ToWebview } from '../protocol';
-import type { PickItem, Ui } from '../ui';
+import type { CheckoutInfo, CheckoutMode, ToWebview } from '../protocol';
+import type { CheckoutUi, PickItem, Ui } from '../ui';
 import { TestRepo } from './helpers';
 
 /** A Ui that answers from fields instead of asking, and notes what it was asked. */
-export class ScriptedUi implements Ui {
+export class ScriptedUi implements Ui, CheckoutUi {
   /** One line per question: `confirm: <message>`, `choose: <message>`, … */
   asked: string[] = [];
   informed: { message: string; detail: string }[] = [];
@@ -37,6 +37,14 @@ export class ScriptedUi implements Ui {
     this.offered = buttons;
     this.detail = detail;
     return this.chooseAnswer(buttons);
+  }
+  /** What the checkout dialog showed last, and what it answers (undefined: cancelled); it may change the repository first, as the user can while the dialog is open. */
+  checkoutInfo: CheckoutInfo | undefined;
+  checkoutAnswer: (info: CheckoutInfo) => CheckoutMode | undefined | Promise<CheckoutMode | undefined> = () => 'keep';
+  async checkout(info: CheckoutInfo) {
+    this.asked.push(`checkout: ${info.ref}`);
+    this.checkoutInfo = info;
+    return this.checkoutAnswer(info);
   }
   /** The files the last conflict dialog named. */
   conflictFiles: string[] = [];

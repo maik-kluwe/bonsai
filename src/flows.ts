@@ -1,7 +1,7 @@
 import * as path from 'path';
 import { ForcePushMode, Status, type Change, type Repository } from './git';
 import type { GitService, Outcome } from './gitService';
-import { sanitizePullChoice, type CheckoutInfo, type CheckoutMode, type PullInfo, type PullSource } from './protocol';
+import { sanitizePullChoice, type CheckoutMode, type PullInfo, type PullSource } from './protocol';
 import { MERGE_OPTIONS, RESET_MODES, createdRemoteBranch, isAuthFailure, remoteMessages, unsupportedWithConflicts, type MergeOption, type PushOptions, type ResetMode } from './operations';
 import { checkHunk, hunkBody, hunkPatch, linesPatch, parseDiff, type Hunk, type ParsedDiff } from './diff';
 import { mergeInfo } from './snapshot';
@@ -9,7 +9,7 @@ import { repoRelative } from './paths';
 import { stashLabel } from './changes';
 import { t } from './i18n';
 import type { Strings } from './i18n';
-import type { Ui } from './ui';
+import type { CheckoutUi, Ui } from './ui';
 
 /**
  * What the user does to a repository, from the first question to the result: dry run, dialog, Git, follow-up. The
@@ -17,7 +17,7 @@ import type { Ui } from './ui';
  * through `GitService`, so tests run them against a real temporary repository with scripted answers.
  */
 export interface FlowCtx {
-  ui: Ui;
+  ui: Ui & CheckoutUi;
   svc: GitService;
   repo: Repository;
   /** Wraps a call into the Git extension API, whose command line we do not see (the activity log notes it). */
@@ -674,28 +674,29 @@ export async function runPush(c: FlowCtx, o: PushOptions): Promise<string> {
   return createdRemoteBranch(output, o.remoteBranch) ? remoteMessages(output) : '';
 }
 
-export async function runCheckout(c: FlowCtx, ref: string): Promise<void> {
+/** The plain switch of the branch, with a progress notification. */
+async function switchTo(c: FlowCtx, ref: string): Promise<void> {
   await c.progress(`Checkout ${ref}`, () => c.api(c.repo.checkout(ref)));
 }
 
 /**
- * The first half of a checkout. Without local changes it switches at once; with them it returns what the dialog needs,
- * as Fork asks what is to become of them. With unmerged files there is nothing to choose: Git says why it refuses.
+ * A checkout, start to finish: prepare, ask, apply. Without local changes it switches at once; with them it asks what is
+ * to become of them, as Fork does. With unmerged files there is nothing to choose: Git says why it refuses. The question
+ * is cancelled by whatever ends it without an answer (a switch of the repository, a page that loads anew, Cancel), and
+ * then nothing happens, so no answer reaches a repository other than the one it was asked for.
  */
-export async function runCheckoutPrepare(c: FlowCtx, ref: string): Promise<CheckoutInfo | undefined> {
+export async function runCheckout(c: FlowCtx, ref: string): Promise<void> {
   await c.repo.status();
-  if (ref === c.repo.state.HEAD?.name || !trackedChanges(c.repo).length || c.repo.state.mergeChanges.length) {
-    await runCheckout(c, ref);
-    return undefined;
-  }
-  return { ref, stash: c.memory.get(CHECKOUT_STASH_KEY) === true, ...(await c.svc.checkoutPreview(ref)) };
+  if (ref === c.repo.state.HEAD?.name || !trackedChanges(c.repo).length || c.repo.state.mergeChanges.length) return switchTo(c, ref);
+  const mode = await c.ui.checkout({ ref, stash: c.memory.get(CHECKOUT_STASH_KEY) === true, ...(await c.svc.checkoutPreview(ref)) });
+  if (mode) await applyCheckout(c, ref, mode);
 }
 
-/** The second half: switches, and does with the local changes what the dialog said. */
-export async function runCheckoutWith(c: FlowCtx, ref: string, mode: CheckoutMode): Promise<void> {
+/** Switches, and does with the local changes what the user chose. */
+async function applyCheckout(c: FlowCtx, ref: string, mode: CheckoutMode): Promise<void> {
   // Discarding is never remembered: it is chosen anew every time
   if (mode !== 'discard') await c.memory.set(CHECKOUT_STASH_KEY, mode === 'stash');
-  if (mode === 'keep') return runCheckout(c, ref);
+  if (mode === 'keep') return switchTo(c, ref);
   if (mode === 'discard') {
     const inTheWay = await c.progress(`Checkout ${ref}`, () => c.svc.checkoutDiscarding(ref));
     if (inTheWay.length) throw new Error(t('errUntrackedInWay', inTheWay.join(', ')));
@@ -703,7 +704,7 @@ export async function runCheckoutWith(c: FlowCtx, ref: string, mode: CheckoutMod
   }
   const stashed = await c.svc.stashForSwitch(`Autostash before checkout of ${shown(ref)}`);
   try {
-    await runCheckout(c, ref);
+    await switchTo(c, ref);
   } catch (e) {
     // Not switched: the changes go straight back to where they were
     if (stashed) await c.svc.reapplyStash(stashed);

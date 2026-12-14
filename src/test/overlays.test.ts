@@ -83,7 +83,6 @@ let s: Scenario;
 afterEach(() => s?.dispose());
 
 const ASK = { type: 'ask', id: 77, question: { kind: 'buttons', message: 'Sure?', buttons: ['Yes'] } };
-const CHECKOUT = { type: 'checkoutInfo', info: { ref: 'topic', changes: 1, overwritten: [] as string[], stash: false } };
 const PULL = { type: 'pullInfo', info: { remote: 'origin', branch: 'main', remotes: [{ name: 'origin', branches: ['main'] }], into: 'main', rebase: false } };
 const PUSH_RESULT = { type: 'pushResult', output: 'remote: all done' };
 const CONFLICTS = { type: 'conflicts', files: ['a.txt'], output: 'CONFLICT' };
@@ -100,7 +99,7 @@ async function stashAndOthers() {
   await s.click('.nav-item[data-view="changes"]');
   await s.rightClickAndChoose('#unstaged li', /^Stash/);
   await openTheRest([CONFLICTS]);
-  return ['#askdlg', '#codlg', '#stashdlg', '#pushdlg', '#pulldlg', '#fetchdlg', '#conflictdlg'];
+  return ['#askdlg', '#stashdlg', '#pushdlg', '#pulldlg', '#fetchdlg', '#conflictdlg'];
 }
 
 /** A merge that stops on a conflict with the merge dialog open (the conflict window of the merge is there, too), and the others on top of it. */
@@ -121,12 +120,12 @@ async function mergeAndOthers() {
   await s.click('#unstaged li');
   await s.click('#diff [data-file="merge"]');
   await openTheRest([]);
-  return ['#askdlg', '#codlg', '#pushdlg', '#pulldlg', '#fetchdlg', '#conflictdlg', '#mergedlg'];
+  return ['#askdlg', '#pushdlg', '#pulldlg', '#fetchdlg', '#conflictdlg', '#mergedlg'];
 }
 
-/** What the host and the toolbar open besides: a question, a checkout, the server's answer to a push, a pull, a fetch. */
+/** What the host and the toolbar open besides: a question (the checkout dialog is one, and one question is open at a time), the server's answer to a push, a pull, a fetch. */
 async function openTheRest(more: object[]) {
-  for (const m of [...more, CHECKOUT, PUSH_RESULT, PULL, ASK]) s.page.send(m as never);
+  for (const m of [...more, PUSH_RESULT, PULL, ASK]) s.page.send(m as never);
   await s.click('[data-action="fetch"]');
 }
 

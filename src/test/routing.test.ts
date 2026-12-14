@@ -59,7 +59,7 @@ describe('targets: which surfaces a message of the controller goes to', () => {
   });
 
   test('questions, dialogs, the activity log, the look of the diff and the recheck go to the graph surfaces only, also when a list view asked', () => {
-    for (const type of ['ask', 'checkoutInfo', 'pullInfo', 'pushResult', 'conflicts', 'recheck', 'reveal', 'activity', 'look'] as const) {
+    for (const type of ['ask', 'pullInfo', 'pushResult', 'conflicts', 'recheck', 'reveal', 'activity', 'look'] as const) {
       assert.deepEqual(names(targets(msg(type), all)), ['graph', 'graph2'], type);
       assert.deepEqual(names(targets(msg(type), all, refs)), ['graph', 'graph2'], `${type} from refs`);
       assert.deepEqual(names(targets(msg(type), [refs, refs2], refs)), [], `${type} without a graph`);

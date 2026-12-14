@@ -1,5 +1,7 @@
 // Fork's "Checkout Branch" dialog, shown when there are local changes: leave them, stash and reapply them, or discard
-// them. Under the choice a line says what will happen. Runs in the webview (window.BonsaiCheckoutDialog) and in the tests.
+// them. Under the choice a line says what will happen. It answers the question of the host (`ask`, kind `checkout`) with the
+// index of the mode; a window that closes without that answers with nothing, which cancels it. Runs in the webview
+// (window.BonsaiCheckoutDialog) and in the tests.
 (function (root) {
   /**
    * What the host found out about the switch.
@@ -9,6 +11,7 @@
    *   stash says that "Stash and reapply" was chosen the last time
    */
 
+  /** As `CHECKOUT_MODES` in src/protocol.ts: the answer is an index into this list. */
   const MODES = /** @type {const} */ (['keep', 'stash', 'discard']);
   const MODE_TEXT = { keep: 'coKeep', stash: 'coStash', discard: 'coDiscard' };
 
@@ -25,6 +28,8 @@
   function createCheckoutDialog({ t, esc, post }) {
     /** @type {CheckoutInfo | null} */
     let info = null;
+    /** The id of the question the open dialog answers. */
+    let id = 0;
     /** @type {'keep' | 'stash' | 'discard'} */
     let mode = 'keep';
 
@@ -32,12 +37,17 @@
       get isOpen() { return info !== null; },
       get mode() { return mode; },
 
-      open(/** @type {CheckoutInfo} */ checkoutInfo) {
+      open(/** @type {number} */ questionId, /** @type {CheckoutInfo} */ checkoutInfo) {
+        id = questionId;
         info = checkoutInfo;
         mode = checkoutInfo.stash ? 'stash' : 'keep'; // never discard: that one is chosen anew every time
       },
 
-      close() { info = null; },
+      /** Closes the dialog; while the question is open it is cancelled. */
+      close() {
+        if (info) post({ type: 'answer', id });
+        info = null;
+      },
 
       setMode(/** @type {'keep' | 'stash' | 'discard'} */ next) { mode = next; },
 
@@ -56,11 +66,11 @@
           : { kind: 'info', text: t('pullReapplyClean') };
       },
 
-      /** Sends the switch as chosen; false when the dialog is not open. */
+      /** Answers with the mode as chosen; false when the dialog is not open. */
       checkout() {
         if (!info) return false;
-        post({ type: 'checkoutWith', ref: info.ref, mode });
-        this.close();
+        post({ type: 'answer', id, value: [MODES.indexOf(mode)] });
+        info = null;
         return true;
       },
 

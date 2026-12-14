@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { t } from './i18n';
+import type { CheckoutInfo, CheckoutMode } from './protocol';
 
 /** An entry of a pick list; the same shape VS Code's QuickPick takes. */
 export interface PickItem {
@@ -17,6 +18,11 @@ export interface PickOptions {
   action?: string;
   /** Rows of name and value above the list. */
   facts?: [string, string][];
+}
+
+/** The checkout dialog: what is to become of the local changes; undefined if cancelled. Only Bonsai's own window shows it. */
+export interface CheckoutUi {
+  checkout(info: CheckoutInfo): Promise<CheckoutMode | undefined>;
 }
 
 /**

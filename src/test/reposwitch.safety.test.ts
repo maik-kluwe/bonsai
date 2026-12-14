@@ -179,7 +179,7 @@ describe('switching the repository (Source Control) while the view still shows t
       h.open();
       await h.settle();
       h.toHostFromView({ type: 'checkout', ref: 'feature' });
-      h.scm(h.b); // before the host has answered with checkoutInfo
+      h.scm(h.b); // before the host has asked
       await h.settle();
       const open = !h.page.$('#codlg').hidden;
       if (open) {
@@ -191,6 +191,27 @@ describe('switching the repository (Source Control) while the view still shows t
       }
       assert.equal(read(h.b, 'f.txt'), 'B local work\n', `local change in B (dialog was ${open ? 'open over B' : 'closed'})`);
       assert.equal(open, false, 'checkout dialog of A over B');
+    } finally { await h.dispose(); }
+  });
+
+  test('the Discard that the dialog of A answers after the switch is dropped: the question was cancelled with the switch', async () => {
+    const h = new PanelHarness(twoRepos);
+    try {
+      h.open();
+      await h.settle();
+      h.toHostFromView({ type: 'checkout', ref: 'feature' });
+      await h.settle();
+      const asked = h.posted.filter(m => m.type === 'ask');
+      assert.equal(asked.length, 1, 'precondition: the question of A is open');
+      h.scm(h.b);
+      await h.settle();
+      // The answer of the dialog, as it was on its way while the host switched
+      h.toHostFromView({ type: 'answer', id: (asked[0] as { id: number }).id, value: [2] });
+      await h.settle();
+      assert.equal(read(h.b, 'f.txt'), 'B local work\n', 'local change in B');
+      assert.equal(read(h.a, 'f.txt'), 'A local work\n', 'and in A');
+      assert.equal(h.b.t.git('rev-parse', '--abbrev-ref', 'HEAD').trim(), 'main', 'branch of B');
+      assert.equal(h.a.t.git('rev-parse', '--abbrev-ref', 'HEAD').trim(), 'main', 'branch of A');
     } finally { await h.dispose(); }
   });
 
@@ -245,7 +266,6 @@ describe('switching the repository (Source Control) while the view still shows t
       await h.settle();
       h.scm(h.b);
       // On its way while the host switched: stamped with the repository the view showed
-      h.toHostFromView({ type: 'checkoutWith', ref: 'feature', mode: 'discard', root: h.a.t.dir });
       h.toHostFromView({ type: 'stage', paths: ['f.txt'], root: h.a.t.dir });
       await h.settle();
       assert.equal(read(h.b, 'f.txt'), 'B local work\n', 'local change in B');
@@ -295,7 +315,8 @@ describe('a stash made while "checkout with stash and reapply" is switching', ()
           return fn();
         },
       };
-      await handleRepoMessage({ type: 'checkoutWith', ref: 'other', mode: 'stash' }, ctx).catch(e => h.ui.errors.push(String(e)));
+      h.ui.checkoutAnswer = () => 'stash';
+      await handleRepoMessage({ type: 'checkout', ref: 'other' }, ctx).catch(e => h.ui.errors.push(String(e)));
       const stashes = h.t.git('stash', 'list', '--format=%s').split('\n').filter(Boolean);
       assert.equal(read(h, 'f.txt'), 'mine\n', 'the change that was stashed for the checkout is back');
       assert.deepEqual(stashes, ['On main: own'], 'stash list');

@@ -249,8 +249,11 @@
       case 'pushResult': showPushResult(m.output); break;
       case 'pullInfo': if (!m.update) openPullDlg(m.info); else if (pullDialog.receive(m)) showPullDlg(); break;
       case 'conflicts': openConflictDlg(m); break;
-      case 'ask': openAskDlg(m.id, m.question); break;
-      case 'checkoutInfo': openCoDlg(m.info); break;
+      case 'ask':
+        // One question is open at a time: the host has given up the one that is still on screen, so its window goes
+        if (m.question.kind === 'checkout') { askWin.close(); openCoDlg(m.id, m.question.info); }
+        else { coWin.close(); openAskDlg(m.id, m.question); }
+        break;
       case 'branchCreated': newBranch = m.name; showNewBranch(); break;
       case 'reveal': if (dataSeen) reveal(m.target); else revealWaiting = m.target; break;
       case 'fileDiff': onFileDiff(m); break;
@@ -1299,8 +1302,8 @@
 
   // ---------- Checkout with local changes ----------
 
-  function openCoDlg(/** @type {any} */ info) {
-    coDialog.open(info);
+  function openCoDlg(/** @type {number} */ id, /** @type {any} */ info) {
+    coDialog.open(id, info);
     coWin.show(coDialog.html(), '[data-coact="checkout"]');
   }
   coDlg.addEventListener('change', e => {

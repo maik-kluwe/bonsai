@@ -132,7 +132,7 @@ describe('a choice from a list, then a warning', () => {
 describe('checking out with local changes', () => {
   /** main and "same" (a.txt as on main) and "differs" (a.txt changed in its first line); a.txt has a local change in line 5. */
   async function branches() {
-    s = new Scenario();
+    s = new Scenario({ dialogs: true });
     const { t } = s.h;
     t.write('a.txt', 'one\ntwo\nthree\nfour\nfive\n'); t.write('b.txt', 'b\n'); t.commit('base');
     t.git('branch', 'same');
@@ -220,7 +220,9 @@ describe('checking out with local changes', () => {
     assert.doesNotMatch(s.page.text('#activity-pop'), /Checkout/);
 
     await s.click('#refresh');
-    s.page.send({ type: 'checkoutInfo', info: { ref: 'elsewhere', changes: 1, overwritten: [], stash: false } });
+    // As the view posts it for a branch that only the server has
+    (s.page.dom.window as unknown as { acquireVsCodeApi(): { postMessage(m: unknown): void } }).acquireVsCodeApi().postMessage({ type: 'checkout', ref: 'elsewhere', root: s.h.t.dir });
+    await s.settle();
     choose('discard');
     await go();
     assert.equal(branch(), 'elsewhere');
@@ -258,6 +260,33 @@ describe('checking out with local changes', () => {
     await go();
     assert.equal(branch(), 'differs');
     assert.equal(git('status', '--porcelain'), '');
+  });
+
+  test('Escape cancels the question; a second click replaces it and only the second is carried out', async () => {
+    await branches();
+    await switchTo('same');
+    await s.key('body', 'Escape');
+    assert.equal(s.page.$('#codlg').hidden, true);
+    assert.equal(branch(), 'main');
+
+    await switchTo('same');
+    // A second checkout from elsewhere (the list of the refs, a menu) while the dialog is open: the host gave up the first question
+    (s.page.dom.window as unknown as { acquireVsCodeApi(): { postMessage(m: unknown): void } }).acquireVsCodeApi().postMessage({ type: 'checkout', ref: 'differs', root: s.h.t.dir });
+    for (let i = 0; i < 400 && !s.page.text('#codlg').includes('differs'); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.match(s.page.text('#codlg'), /differs/, 'the dialog shows the second question');
+    choose('discard');
+    await go();
+    assert.equal(branch(), 'differs');
+    assert.equal(git('status', '--porcelain'), '');
+
+    // Another kind of question takes the place of the dialog: two windows would leave one with a button that does nothing
+    s.h.t.write('a.txt', 'local again\n');
+    await s.h.repo.status();
+    await switchTo('same');
+    s.page.send({ type: 'ask', id: 99, question: { kind: 'buttons', message: 'Sure?', buttons: ['Yes'] } });
+    assert.equal(s.page.$('#codlg').hidden, true);
+    assert.equal(s.page.$('#askdlg').hidden, false);
+    await s.reload(); // the question of the host is still open
   });
 
   test('without local changes there is no question, and Cancel leaves everything', async () => {

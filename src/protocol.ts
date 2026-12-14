@@ -44,10 +44,8 @@ export type ToHost = RepoStamp & (
   | { type: 'details'; hash: string; stash?: boolean }
   | { type: 'fileDiff'; hash: string; parent?: string; path: string; oldPath?: string; base?: string; target?: string; /** Lines of context around a change (git's -U); the default of 3 when absent */ context?: number; /** git's -w: whitespace differences do not count (read-only views only) */ ignoreSpace?: boolean }
   | { type: 'openDiff'; hash: string; parent?: string; path: string; oldPath?: string; status: string; base?: string; target?: string }
-  /** A branch or commit. With local changes the host answers with `checkoutInfo` and waits for `checkoutWith`. */
+  /** A branch or commit. With local changes the host asks (`ask` with a `checkout` question) and waits for the `answer`. */
   | { type: 'checkout'; ref: string }
-  /** The dialog's answer: leave the local changes as they are, stash and reapply them, or discard them. */
-  | { type: 'checkoutWith'; ref: string; mode: CheckoutMode }
   | { type: 'createBranchAt'; hash: string }
   /** A local branch; the host asks, and offers to delete its remote branch along with it. */
   | { type: 'deleteBranch'; name: string }
@@ -157,7 +155,9 @@ export type Question =
   | {
     kind: 'one' | 'many'; title: string; hint?: string; /** The text of the main button */ action?: string; /** Rows of name and value above the list */ facts?: [string, string][];
     items: { label: string; description?: string; detail?: string; picked?: boolean }[];
-  };
+  }
+  /** Fork's checkout dialog; answered with the index of the chosen `CHECKOUT_MODES` entry. */
+  | { kind: 'checkout'; info: CheckoutInfo };
 
 /** Parsed diff as the webview renders it. */
 export interface DiffPayload {
@@ -219,8 +219,6 @@ export type ToGraph = RepoStamp & (
   | { type: 'refsView'; shown: boolean }
   /** The repository changed, the lists did not: a file on them may have, so the diff on screen is read again. */
   | { type: 'recheck' }
-  /** What the checkout dialog shows. */
-  | { type: 'checkoutInfo'; info: CheckoutInfo }
   /** Shows a window with a question; answered with `answer`. */
   | { type: 'ask'; id: number; question: Question }
   /** What the server said to a push (GitLab's link for a merge request). */
@@ -236,7 +234,9 @@ export type ToGraph = RepoStamp & (
   | { type: 'reveal'; target: RevealTarget }
   | ErrorMessage);
 
-export type CheckoutMode = 'keep' | 'stash' | 'discard';
+/** What becomes of the local changes: left as they are, stashed and reapplied, discarded. The answer of the dialog is an index into this list. */
+export const CHECKOUT_MODES = ['keep', 'stash', 'discard'] as const;
+export type CheckoutMode = typeof CHECKOUT_MODES[number];
 
 /** What the checkout dialog needs. */
 export interface CheckoutInfo extends CheckoutPreview {
@@ -287,7 +287,7 @@ export function sanitizeLook(v: unknown): LookState {
 
 /** Runtime lists of the message types; `satisfies` makes the compiler fail when a union member is missing here. */
 export const TO_HOST_TYPES = Object.keys({
-  ready: 0, selectRepo: 0, refresh: 0, loadMore: 0, saveLook: 0, action: 0, fetch: 0, pullPrepare: 0, pull: 0, push: 0, openUrl: 0, details: 0, fileDiff: 0, openDiff: 0, checkout: 0, checkoutWith: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0, createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0,
+  ready: 0, selectRepo: 0, refresh: 0, loadMore: 0, saveLook: 0, action: 0, fetch: 0, pullPrepare: 0, pull: 0, push: 0, openUrl: 0, details: 0, fileDiff: 0, openDiff: 0, checkout: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0, createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0,
   copy: 0, stashAction: 0, stashFiles: 0, stage: 0, unstage: 0, discard: 0, openChange: 0, openFile: 0, loadDiff: 0, hunk: 0, lines: 0,
   resolveUsing: 0, mergeEditor: 0, mergeInputs: 0, mergeResolve: 0, mergeAbort: 0, merge: 0, cherryPick: 0, revert: 0, reset: 0, rebase: 0, interactiveRebase: 0, interactiveRebaseOnto: 0, compareLocal: 0, copyCommitInfo: 0, savePatch: 0, rebaseContinue: 0, rebaseSkip: 0, commit: 0, lastMessage: 0, recentMessages: 0, activity: 0, answer: 0,
   reveal: 0, selection: 0, openDetails: 0, closeDetails: 0,
@@ -296,7 +296,7 @@ export const TO_HOST_TYPES = Object.keys({
 /**
  * What the host runs when a list of the refs sends it: what a list of branches, tags and stashes needs, its context
  * menus (`ref`, `stash`, `dropBranch` in media/menus.js) included. Anything else from such a surface is ignored. The
- * answers of the dialogs (`answer`, `checkoutWith`, `push`) come from the graph view, which shows the dialogs.
+ * answers of the dialogs (`answer`, `push`) come from the graph view, which shows the dialogs.
  */
 export const REFS_TO_HOST_TYPES = Object.keys({
   ready: 0, selectRepo: 0, refresh: 0, fetch: 0, pullPrepare: 0, checkout: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0,
@@ -313,7 +313,7 @@ export const DETAILS_TO_HOST_TYPES = Object.keys({
 } satisfies Partial<Record<ToHost['type'], 0>>) as ToHost['type'][];
 
 export const TO_GRAPH_TYPES = Object.keys({
-  data: 0, repos: 0, pushResult: 0, pullInfo: 0, conflicts: 0, branchCreated: 0, details: 0, fileDiff: 0, diff: 0, mergeInputs: 0, lastMessage: 0, recentMessages: 0, committed: 0, activity: 0, look: 0, recheck: 0, ask: 0, checkoutInfo: 0, reveal: 0, error: 0,
+  data: 0, repos: 0, pushResult: 0, pullInfo: 0, conflicts: 0, branchCreated: 0, details: 0, fileDiff: 0, diff: 0, mergeInputs: 0, lastMessage: 0, recentMessages: 0, committed: 0, activity: 0, look: 0, recheck: 0, ask: 0, reveal: 0, error: 0,
   detailsTab: 0, refsView: 0,
 } satisfies Record<ToGraph['type'], 0>);
 

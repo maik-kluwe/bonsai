@@ -253,7 +253,7 @@ describe('a list of the refs', () => {
       handled.length = 0;
       for (const m of [
         { type: 'discard', paths: ['f.txt'] }, { type: 'commit', message: 'nope', amend: false }, { type: 'details', hash: data.commits[0].hash },
-        { type: 'answer', id: 1 }, { type: 'checkoutWith', ref: 'feature', mode: 'discard' }, { type: 'reset', hash: data.commits[0].hash },
+        { type: 'answer', id: 1, value: [2] }, { type: 'reset', hash: data.commits[0].hash },
       ]) controller.receive(m, refs);
       await settle();
       assert.deepEqual(handled, [], 'run from the list');
@@ -266,10 +266,14 @@ describe('a list of the refs', () => {
       await settle();
       handled.length = 0;
       controller.receive({ type: 'checkout', ref: 'feature' }, refs);
-      await until('the checkout dialog in the graph', () => !!graph.last('checkoutInfo'));
+      await until('the checkout dialog in the graph', () => graph.last('ask')?.question.kind === 'checkout');
       assert.deepEqual([...new Set(handled)], ['checkout'], 'run (a logged action passes onMessage twice)');
-      assert.equal(graph.last('checkoutInfo')!.info.ref, 'feature');
-      assert.ok(!refs.types().includes('checkoutInfo'), 'the dialog in the list');
+      const question = graph.last('ask')!.question;
+      assert.equal(question.kind === 'checkout' && question.info.ref, 'feature');
+      assert.ok(!refs.types().includes('ask'), 'the dialog in the list');
+      // Its answer comes from the graph; the question of a list that is cancelled goes nowhere
+      controller.receive({ type: 'answer', id: graph.last('ask')!.id }, graph);
+      await settle();
       // Without them it switches at once
       h.t.git('checkout', '--', 'f.txt');
       await h.repo.status();

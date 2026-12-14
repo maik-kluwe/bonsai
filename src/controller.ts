@@ -27,7 +27,7 @@ import { targets, type Surface } from './routing';
 const LOOK_KEY = 'bonsai.diffLook';
 
 /** What only the graph view shows of an action: its questions and its dialogs. */
-const DIALOGS: readonly ToWebview['type'][] = ['ask', 'checkoutInfo', 'pullInfo', 'pushResult', 'conflicts'];
+const DIALOGS: readonly ToWebview['type'][] = ['ask', 'pullInfo', 'pushResult', 'conflicts'];
 
 /** The repository that was shown when the message being handled arrived; its answers and questions are about that one. */
 const messageRepo = new AsyncLocalStorage<Repository | undefined>();
