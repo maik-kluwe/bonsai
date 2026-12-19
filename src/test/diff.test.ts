@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { checkHunk, hunkBody, hunkPatch, parseDiff, worktreeLine } from '../diff';
+import { checkHunk, hunkBody, hunkPatch, parseDiff, worktreeLine } from '../git/diff';
 
 const TWO_HUNKS = [
   'diff --git a/f.txt b/f.txt',

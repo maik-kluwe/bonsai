@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readdirSync, readFileSync } from 'fs';
 import * as path from 'path';
-import { de, en } from '../i18n';
+import { de, en } from '../shared/i18n';
 
 const media = path.join(__dirname, '..', '..', 'media');
 

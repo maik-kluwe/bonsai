@@ -1,12 +1,12 @@
 import { readFileSync } from 'fs';
 import * as path from 'path';
 import { JSDOM } from 'jsdom';
-import { pageHtml } from '../pageHtml';
-import { rebasePageHtml } from '../rebaseDialog';
-import { refsViewHtml } from '../refsViewHtml';
-import { detailsViewHtml } from '../detailsViewHtml';
-import { DETAILS_SCRIPTS, MAIN_SCRIPTS, REBASE_SCRIPTS, REFS_SCRIPTS } from '../webviewAssets';
-import type { ToHost, ToWebview } from '../protocol';
+import { pageHtml } from '../views/pageHtml';
+import { rebasePageHtml } from '../views/rebaseDialog';
+import { refsViewHtml } from '../views/refsViewHtml';
+import { detailsViewHtml } from '../views/detailsViewHtml';
+import { DETAILS_SCRIPTS, MAIN_SCRIPTS, REBASE_SCRIPTS, REFS_SCRIPTS } from '../views/webviewAssets';
+import type { ToHost, ToWebview } from '../window/protocol';
 
 const MEDIA = path.join(__dirname, '..', '..', 'media');
 

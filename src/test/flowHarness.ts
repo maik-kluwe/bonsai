@@ -1,11 +1,11 @@
 import { rmSync } from 'fs';
 import * as path from 'path';
-import { Status, type Change, type Repository } from '../git';
-import { GitService } from '../gitService';
-import type { Trace } from '../gitRunner';
-import type { MessageCtx } from '../messages';
-import type { CheckoutInfo, CheckoutMode, ToWebview } from '../protocol';
-import type { CheckoutUi, PickItem, Ui } from '../ui';
+import { Status, type Change, type Repository } from '../git/git';
+import { GitService } from '../git/gitService';
+import type { Trace } from '../git/gitRunner';
+import type { MessageCtx } from '../window/messages';
+import type { CheckoutInfo, CheckoutMode, ToWebview } from '../window/protocol';
+import type { CheckoutUi, PickItem, Ui } from '../window/ui';
 import { TestRepo } from './helpers';
 
 /** A Ui that answers from fields instead of asking, and notes what it was asked. */

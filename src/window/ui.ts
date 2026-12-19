@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { t } from './i18n';
+import { t } from '../shared/i18n';
 import type { CheckoutInfo, CheckoutMode } from './protocol';
 
 /** An entry of a pick list; the same shape VS Code's QuickPick takes. */

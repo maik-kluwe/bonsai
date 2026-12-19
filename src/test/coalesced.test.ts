@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { coalesced } from '../coalesced';
+import { coalesced } from '../window/coalesced';
 
 /** A run that stays open until the test lets it finish. */
 function gated() {

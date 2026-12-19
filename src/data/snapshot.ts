@@ -1,8 +1,8 @@
 import type { Provider } from './providers';
-import { countFiles, type ChangeItem } from './changes';
-import { withStashes, type CommitInfo, type MergeState, type RebaseProgress, type RefInfo } from './gitService';
+import { countFiles, type ChangeItem } from '../git/changes';
+import { withStashes, type CommitInfo, type MergeState, type RebaseProgress, type RefInfo } from '../git/gitService';
 import { computeGraph, visibleRows, type GraphRow } from './graph';
-import type { StateKind } from './operations';
+import type { StateKind } from '../git/operations';
 
 /** Pseudo hash of the "Local changes" row in the graph. */
 export const WORKTREE = 'WORKTREE';
@@ -42,9 +42,9 @@ export interface Snapshot {
   merge?: MergeInfo;
   /** Names of the remotes, also those without a branch yet. */
   remotes?: string[];
-  /** The service of a remote, by remote name; see src/providers.ts. */
+  /** The service of a remote, by remote name; see src/data/providers.ts. */
   providers?: Record<string, Provider>;
-  /** Gravatar hashes by author email, only if the user opted in (`bonsai.gravatar`); see src/avatars.ts. */
+  /** Gravatar hashes by author email, only if the user opted in (`bonsai.gravatar`); see src/data/avatars.ts. */
   avatars?: Record<string, string>;
 }
 

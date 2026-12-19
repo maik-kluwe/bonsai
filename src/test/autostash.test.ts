@@ -2,8 +2,8 @@ import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { existsSync } from 'fs';
 import * as path from 'path';
-import { parseStagedRaw, restoreIndexInfo } from '../operations';
-import type { PlanEntry } from '../gitService';
+import { parseStagedRaw, restoreIndexInfo } from '../git/operations';
+import type { PlanEntry } from '../git/gitService';
 import { TestRepo } from './helpers';
 
 const repos: TestRepo[] = [];

@@ -2,8 +2,8 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { avatarHashes, gravatarHash } from '../avatars';
-import { pageHtml } from '../pageHtml';
+import { avatarHashes, gravatarHash } from '../data/avatars';
+import { pageHtml } from '../views/pageHtml';
 
 const { initials, hue, HUES }: { initials(n: string): string; hue(k: string): number; HUES: number } = require('../../media/avatar.js');
 
@@ -56,12 +56,12 @@ describe('wiring', () => {
   test('Gravatar is off by default and the page may only load images from gravatar.com when it is on', () => {
     const pkg = JSON.parse(read('package.json'));
     assert.equal(pkg.contributes.configuration.properties['bonsai.gravatar'].default, false);
-    const panel = read('src/panel.ts');
+    const panel = read('src/views/panel.ts');
     const csp = (gravatar: boolean) => /Content-Security-Policy" content="([^"]*)"/.exec(pageHtml({ nonce: 'n', cspSource: 'c', css: 'main.css', uri: f => f, gravatar }))?.[1] ?? '';
     assert.match(csp(false), /img-src data:;/, 'off: only pictures sent by the host (data:), nothing from outside');
     assert.match(csp(true), /img-src data: https:\/\/gravatar\.com https:\/\/\*\.gravatar\.com;/);
     assert.match(panel, /pageHtml\(\{[^}]*gravatar: this\.gravatar/s, 'the panel passes the setting on');
-    assert.match(read('src/controller.ts'), /this\.gravatar \? \{ \.\.\.snapshot, avatars: avatarHashes/);
+    assert.match(read('src/window/controller.ts'), /this\.gravatar \? \{ \.\.\.snapshot, avatars: avatarHashes/);
     for (const f of ['package.nls.json', 'package.nls.de.json']) assert.ok(JSON.parse(read(f))['config.gravatar'], f);
   });
 });

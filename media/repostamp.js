@@ -1,9 +1,9 @@
 // Which repository a page shows, as the host's `repos` named it: its root path is the name (`RepoStamp` in
-// src/protocol.ts). The page stamps every message to the host with it, drops what the host says about another one, and
+// src/window/protocol.ts). The page stamps every message to the host with it, drops what the host says about another one, and
 // asks whether a `repos` is the first one or a switch. Runs in the webview (window.BonsaiRepoStamp, loaded by all three
-// pages before their own script) and in the tests; src/test/repostamp.test.ts keeps `sameRoot` in step with src/paths.ts.
+// pages before their own script) and in the tests; src/test/repostamp.test.ts keeps `sameRoot` in step with src/shared/paths.ts.
 (function (root) {
-  /** Root paths of one repository may differ in spelling: a trailing separator, the case on Windows (`sameRoot` in src/paths.ts). */
+  /** Root paths of one repository may differ in spelling: a trailing separator, the case on Windows (`sameRoot` in src/shared/paths.ts). */
   const rootKey = (/** @type {string} */ r) => { const s = r.replace(/[\\/]+$/, ''); return /^[a-z]:|\\/i.test(s) ? s.toLowerCase() : s; };
   const sameRoot = (/** @type {string | undefined} */ a, /** @type {string | undefined} */ b) => a !== undefined && b !== undefined && rootKey(a) === rootKey(b);
 

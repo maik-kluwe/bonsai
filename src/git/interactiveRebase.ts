@@ -1,6 +1,6 @@
 import type { PlanEntry, RebaseCommit } from './gitService';
 
-const { ACTIONS, problem } = require('../media/rebaseplan.js') as {
+const { ACTIONS, problem } = require('../../media/rebaseplan.js') as {
   ACTIONS: string[];
   problem(entries: PlanEntry[]): 'nothingKept' | 'firstMelts' | 'emptyMessage' | null;
 };

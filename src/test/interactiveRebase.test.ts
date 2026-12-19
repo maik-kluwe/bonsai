@@ -2,7 +2,7 @@ import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { existsSync } from 'fs';
 import * as path from 'path';
-import type { PlanEntry } from '../gitService';
+import type { PlanEntry } from '../git/gitService';
 import { TestRepo } from './helpers';
 
 type Entry = { hash: string; subject?: string; message: string; action: string; edited?: string };
@@ -195,7 +195,7 @@ describe('interactiveRebase', () => {
 
 describe('planEntries (what the host accepts from the dialog)', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { planEntries } = require('../interactiveRebase') as typeof import('../interactiveRebase');
+  const { planEntries } = require('../git/interactiveRebase') as typeof import('../git/interactiveRebase');
   const commits = [{ hash: 'a', subject: 'A', message: 'A' }, { hash: 'b', subject: 'B', message: 'B' }];
 
   test('takes subject and message from the host, action and edited text from the dialog', () => {

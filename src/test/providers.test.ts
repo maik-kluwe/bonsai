@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { providerOf, providersOf, remoteHost } from '../providers';
+import { providerOf, providersOf, remoteHost } from '../data/providers';
 
 describe('providers', () => {
   test('the host is read from every form of remote address; local paths have none', () => {

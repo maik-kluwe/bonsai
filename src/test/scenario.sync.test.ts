@@ -2,9 +2,9 @@ import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readFileSync, rmSync } from 'fs';
 import * as path from 'path';
-import type { FetchOptions } from '../git';
+import type { FetchOptions } from '../git/git';
 import { Scenario } from './scenario';
-import { freshness } from '../flows';
+import { freshness } from '../window/flows';
 
 // README, "Stay in sync": Fetch, Pull and the conflict window, from the click to what the view shows afterwards.
 // Real view, real handlers, real Git repositories (a server and a colleague who pushes); see scenario.ts for what is left out.

@@ -1,8 +1,8 @@
 // @ts-check
-// The view of the refs in the Activity Bar (src/refsView.ts): the tree of the sidebar of the graph view, from the same
+// The view of the refs in the Activity Bar (src/views/refsView.ts): the tree of the sidebar of the graph view, from the same
 // module (media/reftree.js), fed by `refsData`. A click asks the host to show the ref in the graph view (`reveal`), a
 // double click and the context menu send what the sidebar sends. A list of the refs may send only some types
-// (REFS_TO_HOST_TYPES in src/protocol.ts, given by the page as `allowed`): its menus leave out every other entry, such
+// (REFS_TO_HOST_TYPES in src/window/protocol.ts, given by the page as `allowed`): its menus leave out every other entry, such
 // as Push…, which opens a window of the graph view. Questions and dialogs show in the graph view.
 (function () {
   const vscodeApi = acquireVsCodeApi();

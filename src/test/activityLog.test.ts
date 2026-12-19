@@ -1,8 +1,8 @@
 import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { ActivityLog, ActivityRecorder, MAX_ENTRIES, MAX_OUTPUT, describeAction, formatCommand, isWriteCommand } from '../activityLog';
-import { GitService } from '../gitService';
-import type { Repository } from '../git';
+import { ActivityLog, ActivityRecorder, MAX_ENTRIES, MAX_OUTPUT, describeAction, formatCommand, isWriteCommand } from '../window/activityLog';
+import { GitService } from '../git/gitService';
+import type { Repository } from '../git/git';
 import { TestRepo } from './helpers';
 
 const repos: TestRepo[] = [];

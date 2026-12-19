@@ -1,9 +1,9 @@
 import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import type { ChangeItem } from '../changes';
-import type { CommitInfo } from '../gitService';
-import { GRAPH_MAX_LANES } from '../graph';
-import { WORKTREE, buildSnapshot, mergeInfo, refsData, snapshotSignature, type SnapshotInput } from '../snapshot';
+import type { ChangeItem } from '../git/changes';
+import type { CommitInfo } from '../git/gitService';
+import { GRAPH_MAX_LANES } from '../data/graph';
+import { WORKTREE, buildSnapshot, mergeInfo, refsData, snapshotSignature, type SnapshotInput } from '../data/snapshot';
 import { TestRepo } from './helpers';
 
 const repos: TestRepo[] = [];
@@ -126,6 +126,6 @@ describe('snapshotSignature', () => {
 
 describe('wiring', () => {
   test('main.js and the host use the same pseudo hash for "Local changes"', () => {
-    assert.equal(require('../../media/nav.js').WORKTREE, WORKTREE, 'WORKTREE in media/nav.js differs from src/snapshot.ts');
+    assert.equal(require('../../media/nav.js').WORKTREE, WORKTREE, 'WORKTREE in media/nav.js differs from src/data/snapshot.ts');
   });
 });

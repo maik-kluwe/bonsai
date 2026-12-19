@@ -2,7 +2,7 @@ import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
-import { Leftovers, type LeftoversHost } from '../leftovers';
+import { Leftovers, type LeftoversHost } from '../git/leftovers';
 import { TestRepo } from './helpers';
 
 const repos: TestRepo[] = [];

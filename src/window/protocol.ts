@@ -1,8 +1,8 @@
 import type { ActivityEntry } from './activityLog';
-import type { ParsedDiff } from './diff';
-import type { CheckoutPreview, CommitDetails, ConflictSide, GitService, PullPreview } from './gitService';
-import type { ImagePair } from './images';
-import type { RefsData, Snapshot } from './snapshot';
+import type { ParsedDiff } from '../git/diff';
+import type { CheckoutPreview, CommitDetails, ConflictSide, GitService, PullPreview } from '../git/gitService';
+import type { ImagePair } from '../git/images';
+import type { RefsData, Snapshot } from '../data/snapshot';
 
 /**
  * Messages between the extension host and its webviews: the graph view (media/main.js), lists of the refs and the

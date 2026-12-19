@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import * as path from 'path';
 import { WebviewPage } from './dom';
-import { sameRoot as hostSameRoot } from '../paths';
+import { sameRoot as hostSameRoot } from '../shared/paths';
 
 const { createRepoStamp, sameRoot }: { createRepoStamp(deps: any): any; sameRoot(a?: string, b?: string): boolean } = require('../../media/repostamp.js');
 
@@ -45,7 +45,7 @@ describe('repostamp: the root of the repository on screen', () => {
   });
 });
 
-describe('repostamp: the rule of src/paths.ts', () => {
+describe('repostamp: the rule of src/shared/paths.ts', () => {
   // [a, b, path flavour of the host], for pairs that both sides must judge alike
   const pairs: [string | undefined, string | undefined, typeof path.win32][] = [
     ['c:\\Work\\repo', 'C:\\work\\repo\\', path.win32],

@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import * as path from 'path';
 import { Scenario } from './scenario';
 import type { WebviewPage } from './dom';
-import { REFS_TO_HOST_TYPES } from '../protocol';
+import { REFS_TO_HOST_TYPES } from '../window/protocol';
 
 // README, "Follow the history": the list of the refs in a view of its own, next to the graph view. The view is
 // media/refsview.js in jsdom; the scenario hands it what the controller sends a list of the refs, and runs only what

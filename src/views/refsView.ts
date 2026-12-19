@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { refsViewHtml } from './refsViewHtml';
-import type { BonsaiController } from './controller';
-import type { Surface } from './routing';
+import type { BonsaiController } from '../window/controller';
+import type { Surface } from '../window/routing';
 
 /**
  * The view of the refs in Bonsai's container of the Activity Bar: a list of the refs (`Surface` of kind `refs`) on the

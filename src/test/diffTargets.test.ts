@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { EMPTY_TREE, changeView, commitDiffRefs } from '../diffTargets';
-import { Status } from '../git';
+import { EMPTY_TREE, changeView, commitDiffRefs } from '../git/diffTargets';
+import { Status } from '../git/git';
 
 describe('commitDiffRefs', () => {
   test('parent against commit; empty tree for what is not there; base and target win', () => {

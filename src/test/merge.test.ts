@@ -1,5 +1,5 @@
 import * as assert from 'assert';
-import { parseMergeFile } from '../merge';
+import { parseMergeFile } from '../git/merge';
 
 const text = [
   'a',

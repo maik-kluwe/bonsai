@@ -3,7 +3,7 @@ import { strict as assert } from 'assert';
 import { spawnSync } from 'child_process';
 import { Scenario } from './scenario';
 import { WebviewPage } from './dom';
-import type { RevealTarget } from '../protocol';
+import type { RevealTarget } from '../window/protocol';
 
 // README, "Follow the history": the graph with every kind of ref, the details of a commit, the filter and the sidebar.
 

@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { Prompts } from '../prompts';
-import type { ToWebview } from '../protocol';
+import { Prompts } from '../window/prompts';
+import type { ToWebview } from '../window/protocol';
 
 type Asked = Extract<ToWebview, { type: 'ask' }>;
 

@@ -1,14 +1,14 @@
-import { providersOf } from './providers';
-import { Status, type Change, type Repository } from './git';
-import { parseDiff } from './diff';
+import { providersOf } from '../data/providers';
+import { Status, type Change, type Repository } from '../git/git';
+import { parseDiff } from '../git/diff';
 import { findChange } from './flows';
 import { diffPayload, type ToWebview } from './protocol';
-import type { GitService } from './gitService';
-import { isConflict, statusLetter, type ChangeItem } from './changes';
-import { repoRelative } from './paths';
-import { buildSnapshot, mergeInfo, type Snapshot } from './snapshot';
-import { t } from './i18n';
-import { readImages, type ImageSource } from './images';
+import type { GitService } from '../git/gitService';
+import { isConflict, statusLetter, type ChangeItem } from '../git/changes';
+import { repoRelative } from '../shared/paths';
+import { buildSnapshot, mergeInfo, type Snapshot } from '../data/snapshot';
+import { t } from '../shared/i18n';
+import { readImages, type ImageSource } from '../git/images';
 
 /** The changes of VS Code's Git state as the view lists them: paths relative to the repository, sorted. */
 export function changeItems(root: string, changes: readonly Change[]): ChangeItem[] {

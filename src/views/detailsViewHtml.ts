@@ -1,5 +1,5 @@
-import { lang, strings } from './i18n';
-import { DETAILS_TO_HOST_TYPES } from './protocol';
+import { lang, strings } from '../shared/i18n';
+import { DETAILS_TO_HOST_TYPES } from '../window/protocol';
 import { DETAILS_SCRIPTS, scriptTags } from './webviewAssets';
 
 /** What the page of the details tab needs from the host; like pageHtml, it knows nothing of VS Code. */

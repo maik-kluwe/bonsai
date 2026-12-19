@@ -1,8 +1,8 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { FlowHarness } from './flowHarness';
-import { handleRepoMessage } from '../messages';
-import { t } from '../i18n';
+import { handleRepoMessage } from '../window/messages';
+import { t } from '../shared/i18n';
 import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
 

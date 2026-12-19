@@ -1,14 +1,14 @@
 import * as path from 'path';
-import { ForcePushMode, Status, type Change, type Repository } from './git';
-import type { GitService, Outcome } from './gitService';
+import { ForcePushMode, Status, type Change, type Repository } from '../git/git';
+import type { GitService, Outcome } from '../git/gitService';
 import { sanitizePullChoice, type CheckoutMode, type PullInfo, type PullSource } from './protocol';
-import { MERGE_OPTIONS, RESET_MODES, createdRemoteBranch, isAuthFailure, remoteMessages, unsupportedWithConflicts, type MergeOption, type PushOptions, type ResetMode } from './operations';
-import { checkHunk, hunkBody, hunkPatch, linesPatch, parseDiff, type Hunk, type ParsedDiff } from './diff';
-import { mergeInfo } from './snapshot';
-import { repoRelative } from './paths';
-import { stashLabel } from './changes';
-import { t } from './i18n';
-import type { Strings } from './i18n';
+import { MERGE_OPTIONS, RESET_MODES, createdRemoteBranch, isAuthFailure, remoteMessages, unsupportedWithConflicts, type MergeOption, type PushOptions, type ResetMode } from '../git/operations';
+import { checkHunk, hunkBody, hunkPatch, linesPatch, parseDiff, type Hunk, type ParsedDiff } from '../git/diff';
+import { mergeInfo } from '../data/snapshot';
+import { repoRelative } from '../shared/paths';
+import { stashLabel } from '../git/changes';
+import { t } from '../shared/i18n';
+import type { Strings } from '../shared/i18n';
 import type { CheckoutUi, Ui } from './ui';
 
 /**
@@ -372,7 +372,7 @@ export const stageFiles = (c: FlowCtx, paths: string[]) => c.api(c.repo.add(path
 export const unstageFiles = (c: FlowCtx, paths: string[]) => c.api(c.repo.revert(paths.map(p => abs(c.repo, p))));
 
 // Same rules as the commit button in the webview (media/commitbox.js)
-const { commitBlocker } = require('../media/commitbox.js') as {
+const { commitBlocker } = require('../../media/commitbox.js') as {
   commitBlocker(s: { message: string; amend: boolean; staged: number; merge?: { conflicts: number; kind?: string; rebase?: { refused?: boolean } } }): 'rebasing' | 'noMessage' | 'conflicts' | 'nothingStaged' | null;
 };
 

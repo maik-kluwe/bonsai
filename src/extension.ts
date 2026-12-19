@@ -1,10 +1,10 @@
 import * as vscode from 'vscode';
-import type { API, GitExtension } from './git';
-import { BonsaiPanel } from './panel';
-import { BonsaiController } from './controller';
-import { BonsaiDetailsPanel } from './detailsPanel';
-import { RefsViewProvider } from './refsView';
-import { t } from './i18n';
+import type { API, GitExtension } from './git/git';
+import { BonsaiPanel } from './views/panel';
+import { BonsaiController } from './window/controller';
+import { BonsaiDetailsPanel } from './views/detailsPanel';
+import { RefsViewProvider } from './views/refsView';
+import { t } from './shared/i18n';
 
 export async function activate(ctx: vscode.ExtensionContext) {
   const ext = vscode.extensions.getExtension<GitExtension>('vscode.git');

@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readFileSync } from 'fs';
 import * as path from 'path';
-import { GRAPH_MAX_LANES } from '../graph';
+import { GRAPH_MAX_LANES } from '../data/graph';
 
 interface Lanes {
   LANE_W: number; MAX_LANES: number; MIN_LANES: number; MIN_SUBJECT: number; MIN_MAIN: number; FIXED_COLS: number; PAD: number;
@@ -60,7 +60,7 @@ describe('rowLayout', () => {
 });
 
 describe('constants match CSS and host', () => {
-  test('MAX_LANES entspricht GRAPH_MAX_LANES in src/graph.ts', () => {
+  test('MAX_LANES entspricht GRAPH_MAX_LANES in src/data/graph.ts', () => {
     assert.equal(L.MAX_LANES, GRAPH_MAX_LANES);
   });
 

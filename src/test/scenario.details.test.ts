@@ -3,7 +3,7 @@ import { strict as assert } from 'assert';
 import { Scenario } from './scenario';
 import type { WebviewPage } from './dom';
 import { png } from './png';
-import { DETAILS_TO_HOST_TYPES } from '../protocol';
+import { DETAILS_TO_HOST_TYPES } from '../window/protocol';
 
 // README, "Follow the history": the details of a commit or stash in a tab of their own, which the user can move to
 // another window. The tab is media/detailsview.js in jsdom; the scenario hands it what the controller sends a details

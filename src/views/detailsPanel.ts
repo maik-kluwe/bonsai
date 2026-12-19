@@ -1,8 +1,8 @@
 import * as vscode from 'vscode';
 import { detailsViewHtml } from './detailsViewHtml';
-import { t } from './i18n';
-import type { BonsaiController } from './controller';
-import type { Surface } from './routing';
+import { t } from '../shared/i18n';
+import type { BonsaiController } from '../window/controller';
+import type { Surface } from '../window/routing';
 
 /**
  * The details pane of the graph view in an editor tab of its own, which the user can move to another window: a

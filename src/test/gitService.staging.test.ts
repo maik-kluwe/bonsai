@@ -2,7 +2,7 @@ import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { rmSync } from 'fs';
 import * as path from 'path';
-import { hunkPatch, parseDiff } from '../diff';
+import { hunkPatch, parseDiff } from '../git/diff';
 import { TestRepo, lines } from './helpers';
 
 const repos: TestRepo[] = [];

@@ -5,9 +5,9 @@ import { tmpdir } from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { FlowHarness } from './flowHarness';
-import { handleRepoMessage } from '../messages';
-import { EMPTY_TREE, compareRefs } from '../diffTargets';
-import { createdRemoteBranch, isAuthFailure, pushArgs, remoteMessages } from '../operations';
+import { handleRepoMessage } from '../window/messages';
+import { EMPTY_TREE, compareRefs } from '../git/diffTargets';
+import { createdRemoteBranch, isAuthFailure, pushArgs, remoteMessages } from '../git/operations';
 
 /** A hook in a bare repository. Git ignores a hook that is not executable (Linux, macOS); Git for Windows runs it anyway. */
 function installHook(bare: string, name: string, script: string): void {

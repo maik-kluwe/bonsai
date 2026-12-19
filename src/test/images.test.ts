@@ -3,9 +3,9 @@ import { strict as assert } from 'assert';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
-import { imageMime, imageSide, MAX_IMAGE_BYTES, readImages, refSource } from '../images';
-import { EMPTY_TREE } from '../diffTargets';
-import type { GitService } from '../gitService';
+import { imageMime, imageSide, MAX_IMAGE_BYTES, readImages, refSource } from '../git/images';
+import { EMPTY_TREE } from '../git/diffTargets';
+import type { GitService } from '../git/gitService';
 import { TestRepo } from './helpers';
 import { png } from './png';
 

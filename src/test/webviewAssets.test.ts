@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readdirSync } from 'fs';
 import * as path from 'path';
-import { DETAILS_SCRIPTS, MAIN_SCRIPTS, REBASE_SCRIPTS, REFS_SCRIPTS, scriptTags } from '../webviewAssets';
+import { DETAILS_SCRIPTS, MAIN_SCRIPTS, REBASE_SCRIPTS, REFS_SCRIPTS, scriptTags } from '../views/webviewAssets';
 
 const media = path.join(__dirname, '..', '..', 'media');
 

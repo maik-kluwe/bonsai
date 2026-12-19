@@ -7,10 +7,10 @@ import type { AddressInfo } from 'net';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import { FlowHarness } from './flowHarness';
-import { handleRepoMessage } from '../messages';
-import { applyHunk, applyLines, discardFiles, runAbort, runCommit } from '../flows';
-import { hunkBody, parseDiff } from '../diff';
-import { snapshotSignature } from '../snapshot';
+import { handleRepoMessage } from '../window/messages';
+import { applyHunk, applyLines, discardFiles, runAbort, runCommit } from '../window/flows';
+import { hunkBody, parseDiff } from '../git/diff';
+import { snapshotSignature } from '../data/snapshot';
 
 // Git operations at their edges: autostash, bytes that are not UTF-8, user settings, file names that are patterns,
 // hooks and prompts during a push.

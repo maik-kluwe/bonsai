@@ -1,8 +1,8 @@
 // @ts-check
-// The details tab (src/detailsPanel.ts): the pane under the list of the graph view on a page of its own, from the same
+// The details tab (src/views/detailsPanel.ts): the pane under the list of the graph view on a page of its own, from the same
 // module (media/detailspane.js). It shows what the graph view has selected (`selection`, through the host) and asks
 // the host itself for the commit and its diffs. It may send only some types (DETAILS_TO_HOST_TYPES in
-// src/protocol.ts, given by the page as `allowed`). A click on a parent commit selects it in the graph view (`reveal`).
+// src/window/protocol.ts, given by the page as `allowed`). A click on a parent commit selects it in the graph view (`reveal`).
 (function () {
   const vscodeApi = acquireVsCodeApi();
   /** The repository on screen (media/repostamp.js). */

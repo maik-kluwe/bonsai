@@ -1,9 +1,9 @@
 import * as vscode from 'vscode';
-import type { Repository } from './git';
-import type { GitService } from './gitService';
+import type { Repository } from '../git/git';
+import type { GitService } from '../git/gitService';
 import { answerRebase, rebasePageHtml } from './rebaseDialog';
-import { t } from './i18n';
-import { vscodeUi } from './ui';
+import { t } from '../shared/i18n';
+import { vscodeUi } from '../window/ui';
 
 /**
  * Opens the dialog of an interactive rebase of the current branch over `range`. The dialog is a webview of its own: the choices per commit (action, order, new messages) do not fit a QuickPick.

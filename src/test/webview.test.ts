@@ -1,7 +1,7 @@
 import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { WebviewPage } from './dom';
-import type { PullInfo, ToWebview } from '../protocol';
+import type { PullInfo, ToWebview } from '../window/protocol';
 
 // The real main view in a DOM: the page and the scripts as the webview loads them, fed with the messages of the host.
 // What the user sees (text, boxes, hidden or shown) and what the view posts back are checked here, without VS Code and without a picture.

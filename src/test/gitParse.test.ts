@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { RS, US, parseCommitMeta, parseLog, parseNameStatus, parseRefs, parseStashList } from '../gitParse';
+import { RS, US, parseCommitMeta, parseLog, parseNameStatus, parseRefs, parseStashList } from '../git/gitParse';
 
 describe('parseLog', () => {
   test('reads one commit per record and splits the parents', () => {

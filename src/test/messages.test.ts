@@ -5,12 +5,12 @@ import { existsSync, readFileSync } from 'fs';
 import * as path from 'path';
 import { FlowHarness } from './flowHarness';
 import { lines } from './helpers';
-import { hunkBody, parseDiff } from '../diff';
-import { READ_ONLY_TYPES, VIEW_TYPES, handleRepoMessage, isRepoMessage, repoHandlers, type RepoType } from '../messages';
-import { TO_HOST_TYPES, type ToHost } from '../protocol';
-import { describeAction } from '../activityLog';
-import { t } from '../i18n';
-import { Status, type Change } from '../git';
+import { hunkBody, parseDiff } from '../git/diff';
+import { READ_ONLY_TYPES, VIEW_TYPES, handleRepoMessage, isRepoMessage, repoHandlers, type RepoType } from '../window/messages';
+import { TO_HOST_TYPES, type ToHost } from '../window/protocol';
+import { describeAction } from '../window/activityLog';
+import { t } from '../shared/i18n';
+import { Status, type Change } from '../git/git';
 
 describe('message table', () => {
   test('every ToHost type is handled by the panel (VIEW_TYPES) or by repoHandlers, never by both', () => {

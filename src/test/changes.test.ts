@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { Status } from '../git';
-import { isConflict, stashLabel, statusLetter } from '../changes';
+import { Status } from '../git/git';
+import { isConflict, stashLabel, statusLetter } from '../git/changes';
 
 const NORMAL: [Status, string][] = [
   [Status.INDEX_MODIFIED, 'M'], [Status.INDEX_ADDED, 'A'], [Status.INDEX_DELETED, 'D'],

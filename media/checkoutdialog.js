@@ -11,7 +11,7 @@
    *   stash says that "Stash and reapply" was chosen the last time
    */
 
-  /** As `CHECKOUT_MODES` in src/protocol.ts: the answer is an index into this list. */
+  /** As `CHECKOUT_MODES` in src/window/protocol.ts: the answer is an index into this list. */
   const MODES = /** @type {const} */ (['keep', 'stash', 'discard']);
   const MODE_TEXT = { keep: 'coKeep', stash: 'coStash', discard: 'coDiscard' };
 

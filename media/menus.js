@@ -2,7 +2,7 @@
 (function (root) {
   /**
    * A menu is a list of items; the builders below decide which items exist for a given context, nothing else.
-   *   { label, msg }  host message (a ToHost from src/protocol.ts), sent when the item is clicked
+   *   { label, msg }  host message (a ToHost from src/window/protocol.ts), sent when the item is clicked
    *   { label, ui }   webview-local action: { name, arg }, run by main.js
    *   { label }       inert entry (e.g. "no previous messages")
    *   { head }        heading

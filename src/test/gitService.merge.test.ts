@@ -3,8 +3,8 @@ import { strict as assert } from 'assert';
 import { execFileSync } from 'child_process';
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import * as path from 'path';
-import { GitService } from '../gitService';
-import type { Repository } from '../git';
+import { GitService } from '../git/gitService';
+import type { Repository } from '../git/git';
 import { TestRepo, lines } from './helpers';
 
 // media/ is outside src/ (rootDir), hence require; at runtime: out/test → ../../media

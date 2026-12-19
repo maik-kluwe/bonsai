@@ -1,6 +1,6 @@
 import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { answerRebase } from '../rebaseDialog';
+import { answerRebase } from '../views/rebaseDialog';
 import { FlowHarness } from './flowHarness';
 import { WebviewPage } from './dom';
 

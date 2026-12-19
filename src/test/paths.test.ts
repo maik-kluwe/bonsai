@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import * as path from 'path';
-import { isInside, preferredRepo, repoRelative, sameRepo, sameRoot } from '../paths';
+import { isInside, preferredRepo, repoRelative, sameRepo, sameRoot } from '../shared/paths';
 
 describe('repoRelative', () => {
   test('Windows and POSIX: "/" as separator, umlauts and spaces stay, case of drive and folders does not matter', () => {

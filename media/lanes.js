@@ -2,7 +2,7 @@
 (function (root) {
   /** Breite einer Lane in px. */
   const LANE_W = 12;
-  /** Maximum number of drawn lanes (= GRAPH_MAX_LANES in src/graph.ts; the host sends only that many). */
+  /** Maximum number of drawn lanes (= GRAPH_MAX_LANES in src/data/graph.ts; the host sends only that many). */
   const MAX_LANES = 24;
   const MIN_LANES = 3;
   /** Space the subject column keeps at minimum. */

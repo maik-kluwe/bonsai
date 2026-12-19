@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { pageHtml } from './pageHtml';
-import type { BonsaiController } from './controller';
-import type { Surface } from './routing';
+import type { BonsaiController } from '../window/controller';
+import type { Surface } from '../window/routing';
 
 /**
  * The editor tab of Bonsai: the webview and its page. What it shows and does is the controller's, which outlives the tab:

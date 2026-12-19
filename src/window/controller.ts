@@ -1,25 +1,25 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { AsyncLocalStorage } from 'async_hooks';
-import type { API, Change, Repository } from './git';
-import { GitService, type CommitInfo, type MergeState, type RefInfo } from './gitService';
-import { preferredRepo, sameRepo } from './paths';
-import type { ChangeItem } from './changes';
+import type { API, Change, Repository } from '../git/git';
+import { GitService, type CommitInfo, type MergeState, type RefInfo } from '../git/gitService';
+import { preferredRepo, sameRepo } from '../shared/paths';
+import type { ChangeItem } from '../git/changes';
 import { changeItems, readLocalDiff, remoteFields } from './readSnapshot';
-import { avatarHashes } from './avatars';
-import { buildSnapshot, mergeInfo, refsData, snapshotSignature, type MergeInfo, type Snapshot } from './snapshot';
+import { avatarHashes } from '../data/avatars';
+import { buildSnapshot, mergeInfo, refsData, snapshotSignature, type MergeInfo, type Snapshot } from '../data/snapshot';
 import { coalesced } from './coalesced';
 import {
   DETAILS_TO_HOST_TYPES, REFS_TO_HOST_TYPES, isToHost, sanitizeLook, sanitizeRevealTarget, sanitizeSelection, type DetailsSelection, type RevealTarget, type ToHost, type ToWebview,
 } from './protocol';
 import { Dispatcher, currentAction, recordCommand, viaApi } from './dispatch';
-import { changeView, commitDiffRefs, compareRefs, type DiffSide } from './diffTargets';
-import { apiErrorMessage } from './operations';
+import { changeView, commitDiffRefs, compareRefs, type DiffSide } from '../git/diffTargets';
+import { apiErrorMessage } from '../git/operations';
 import { Prompts } from './prompts';
 import { findChange } from './flows';
 import { vscodeUi } from './ui';
-import { t } from './i18n';
-import { openInteractiveRebase } from './rebasePanel';
+import { t } from '../shared/i18n';
+import { openInteractiveRebase } from '../views/rebasePanel';
 import { ActivityLog } from './activityLog';
 import { targets, type Surface } from './routing';
 

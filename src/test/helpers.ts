@@ -2,8 +2,8 @@ import { execFileSync, spawnSync } from 'child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import * as path from 'path';
-import { GitService } from '../gitService';
-import type { Repository } from '../git';
+import { GitService } from '../git/gitService';
+import type { Repository } from '../git/git';
 
 /** Temporary git repo for integration tests; `svc` is the extension's GitService on this repo. */
 export class TestRepo {

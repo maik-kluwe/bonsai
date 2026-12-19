@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import * as path from 'path';
 import { readFileSync } from 'fs';
-import type { ToWebview } from '../protocol';
+import type { ToWebview } from '../window/protocol';
 import type { FlowHarness as FlowHarnessT } from './flowHarness';
 import type { WebviewPage as WebviewPageT } from './dom';
 import { Emitter, fakeContext, fakeGit, fakeWindow, inScm } from './fakeVscode';
@@ -15,12 +15,12 @@ import { Emitter, fakeContext, fakeGit, fakeWindow, inScm } from './fakeVscode';
 // A switch "via Source Control" is what vscode.git does (extensions/git/dist/main.js, class of `ui`):
 // `ui.selected` changes and `ui.onDidChange` fires; controller.ts follows it while no repository was picked in the dropdown.
 
-const { BonsaiPanel } = require('../panel') as typeof import('../panel');
-const { BonsaiController } = require('../controller') as typeof import('../controller');
-const { Dispatcher } = require('../dispatch') as typeof import('../dispatch');
+const { BonsaiPanel } = require('../views/panel') as typeof import('../views/panel');
+const { BonsaiController } = require('../window/controller') as typeof import('../window/controller');
+const { Dispatcher } = require('../window/dispatch') as typeof import('../window/dispatch');
 const { FlowHarness } = require('./flowHarness') as typeof import('./flowHarness');
 const { WebviewPage } = require('./dom') as typeof import('./dom');
-const { handleRepoMessage } = require('../messages') as typeof import('../messages');
+const { handleRepoMessage } = require('../window/messages') as typeof import('../window/messages');
 
 // What is running in the panel: reads (load) and messages of the view (Dispatcher.receive)
 let loads = 0, messages = 0;

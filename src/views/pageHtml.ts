@@ -1,4 +1,4 @@
-import { lang, strings, t } from './i18n';
+import { lang, strings, t } from '../shared/i18n';
 import { MAIN_SCRIPTS, scriptTags } from './webviewAssets';
 
 /** What the page needs from the host; the page itself knows nothing of VS Code, so the DOM tests can build it, too. */

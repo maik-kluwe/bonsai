@@ -1,7 +1,7 @@
 import { diffPayload, type PullInfo, type ToHost, type ToWebview } from './protocol';
-import { parseDiff } from './diff';
-import { commitDiffRefs } from './diffTargets';
-import { readImages, refSource } from './images';
+import { parseDiff } from '../git/diff';
+import { commitDiffRefs } from '../git/diffTargets';
+import { readImages, refSource } from '../git/images';
 import {
   applyHunk, applyLines, discardFiles, runAbort, runAction, runBranchAt, runCheckout, runCherryPick, runCommit, runMerge, runNewBranch, runPush,
   runDeleteBranch, runDeleteRemoteBranch, runDeleteTag, runFastForward, runFetch, runPull, runPullPrepare, runPushTag, runRenameBranch, runSavePatch, runTagAt, runTracking, runRebase, runRebaseContinue, runRebaseSkip, runReset, runRevert, runStashAction, runStashFiles, stageFiles, unstageFiles, type FlowCtx,

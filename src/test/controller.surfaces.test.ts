@@ -3,20 +3,20 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readFileSync } from 'fs';
 import * as path from 'path';
-import type { ToWebview } from '../protocol';
-import type { Surface } from '../routing';
-import { refsData } from '../snapshot';
+import type { ToWebview } from '../window/protocol';
+import type { Surface } from '../window/routing';
+import { refsData } from '../data/snapshot';
 import { Emitter, fakeContext, fakeGit, fakeWindow, inScm } from './fakeVscode';
 
 // The real controller.ts with two surfaces, as the graph panel and a list view of the refs will hang on it: what reaches
 // which, by the type of the message and by the surface that sent the message being answered. `vscode` is the fake of
 // fakeVscode.ts, the Git extension one FakeRepo over a real temporary repository.
 
-const { BonsaiController } = require('../controller') as typeof import('../controller');
-const { Dispatcher } = require('../dispatch') as typeof import('../dispatch');
-const { BonsaiPanel } = require('../panel') as typeof import('../panel');
+const { BonsaiController } = require('../window/controller') as typeof import('../window/controller');
+const { Dispatcher } = require('../window/dispatch') as typeof import('../window/dispatch');
+const { BonsaiPanel } = require('../views/panel') as typeof import('../views/panel');
 const { activate } = require('../extension') as typeof import('../extension');
-const { BonsaiDetailsPanel } = require('../detailsPanel') as typeof import('../detailsPanel');
+const { BonsaiDetailsPanel } = require('../views/detailsPanel') as typeof import('../views/detailsPanel');
 const { FlowHarness } = require('./flowHarness') as typeof import('./flowHarness');
 
 /** A surface that notes what it gets; `visible` is what the user would see. */

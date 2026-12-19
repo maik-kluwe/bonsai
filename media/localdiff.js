@@ -65,7 +65,7 @@
     /** Which sides the user ticked for the conflict file (as in Fork: both by default). */
     let pick = { path: '', theirs: true, ours: true };
 
-    /** A hunk on screen as the host compares it (`hunkBody` in src/diff.ts). */
+    /** A hunk on screen as the host compares it (`hunkBody` in src/git/diff.ts). */
     const body = (/** @type {number} */ i) => shown.hunks[i].lines.map((/** @type {any} */ l) => l.t + l.text);
 
     /** Takes `m` as the diff on screen unless it is stale; marks stay only when the hunks are the same. */

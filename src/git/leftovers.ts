@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { parseStagedRaw, restoreIndexInfo, type StagedEntry } from './operations';
-import { t } from './i18n';
+import { t } from '../shared/i18n';
 
 /** What `.git/bonsai-rebase/staged.json` holds: the files staged before an autostash, which operation noted them, and HEAD then. */
 interface StagedNote {

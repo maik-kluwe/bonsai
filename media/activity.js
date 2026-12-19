@@ -1,5 +1,5 @@
 // The activity popup: what Bonsai did in this session, newest first, with the Git commands and what they
-// printed. Webview only (window.BonsaiActivity); the entries are made in the host (src/activityLog.ts).
+// printed. Webview only (window.BonsaiActivity); the entries are made in the host (src/window/activityLog.ts).
 (function (root) {
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 

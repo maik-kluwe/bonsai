@@ -2,7 +2,7 @@ import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { existsSync } from 'fs';
 import * as path from 'path';
-import { MERGE_OPTIONS } from '../operations';
+import { MERGE_OPTIONS } from '../git/operations';
 import { TestRepo } from './helpers';
 
 const repos: TestRepo[] = [];

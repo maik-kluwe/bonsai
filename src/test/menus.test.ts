@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readFileSync } from 'fs';
 import * as path from 'path';
-import { REFS_TO_HOST_TYPES, TO_HOST_TYPES } from '../protocol';
+import { REFS_TO_HOST_TYPES, TO_HOST_TYPES } from '../window/protocol';
 
 type Item = { label: string; msg?: { type: string; [k: string]: unknown }; ui?: { name: string; arg: string | string[] } } | { head: string } | null;
 type Sel = { path: string; conflict: boolean };
@@ -284,7 +284,7 @@ describe('recent messages', () => {
   });
 });
 
-describe('contract with src/protocol.ts and main.js', () => {
+describe('contract with src/window/protocol.ts and main.js', () => {
   test('every host message any menu produces is a ToHost type', () => {
     const sel = (...c: boolean[]) => c.map((x, i) => file(`f${i}`, x));
     const all: Item[][] = [

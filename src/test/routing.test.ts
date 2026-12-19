@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { DETAILS_TO_HOST_TYPES, REFS_TO_HOST_TYPES, TO_DETAILS_TYPES, TO_GRAPH_TYPES, TO_REFS_TYPES, TO_WEBVIEW_TYPES, type ToHost, type ToWebview } from '../protocol';
-import { ROUTES, targets, type Surface } from '../routing';
+import { DETAILS_TO_HOST_TYPES, REFS_TO_HOST_TYPES, TO_DETAILS_TYPES, TO_GRAPH_TYPES, TO_REFS_TYPES, TO_WEBVIEW_TYPES, type ToHost, type ToWebview } from '../window/protocol';
+import { ROUTES, targets, type Surface } from '../window/routing';
 
 const surface = (kind: Surface['kind'], name: string): Surface & { name: string } => ({ kind, name, visible: true, post() {} });
 const names = (list: Surface[]) => list.map(s => (s as Surface & { name: string }).name);

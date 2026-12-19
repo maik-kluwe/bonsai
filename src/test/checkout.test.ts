@@ -2,9 +2,9 @@ import { afterEach, describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readFileSync } from 'fs';
 import * as path from 'path';
-import { CHECKOUT_STASH_KEY, runCheckout } from '../flows';
-import { Prompts } from '../prompts';
-import type { ToWebview } from '../protocol';
+import { CHECKOUT_STASH_KEY, runCheckout } from '../window/flows';
+import { Prompts } from '../window/prompts';
+import type { ToWebview } from '../window/protocol';
 import { FlowHarness } from './flowHarness';
 
 // The checkout as one flow on the host: prepare, ask, apply. The conversation is scripted (`h.ui.checkoutAnswer`), so

@@ -1,5 +1,5 @@
-import { lang, strings, t } from './i18n';
-import { REFS_TO_HOST_TYPES } from './protocol';
+import { lang, strings, t } from '../shared/i18n';
+import { REFS_TO_HOST_TYPES } from '../window/protocol';
 import { REFS_SCRIPTS, scriptTags } from './webviewAssets';
 
 /** What the page of the view of the refs needs from the host; like pageHtml, it knows nothing of VS Code. */

@@ -6,10 +6,10 @@ import { tmpdir } from 'os';
 import * as path from 'path';
 import { FlowHarness } from './flowHarness';
 import { lines } from './helpers';
-import { handleRepoMessage } from '../messages';
-import type { FetchOptions } from '../git';
-import type { PullInfo } from '../protocol';
-import { PULL_CHOICE_KEY, freshness } from '../flows';
+import { handleRepoMessage } from '../window/messages';
+import type { FetchOptions } from '../git/git';
+import type { PullInfo } from '../window/protocol';
+import { PULL_CHOICE_KEY, freshness } from '../window/flows';
 
 /**
  * A work repository with a server (a bare repository) and a second clone that plays the colleague who pushes. The

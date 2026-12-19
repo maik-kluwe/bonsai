@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
-import { mergeInfo } from '../snapshot';
-import { en, de } from '../i18n';
+import { mergeInfo } from '../data/snapshot';
+import { en, de } from '../shared/i18n';
 
 type Kind = 'merge' | 'cherryPick' | 'revert' | 'rebase' | 'conflicts';
 interface M { kind: Kind; theirs: string; conflicts: number; rebase?: { branch: string; step: number; total: number; refused?: boolean } }

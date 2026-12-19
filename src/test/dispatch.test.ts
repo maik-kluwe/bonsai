@@ -1,10 +1,10 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import * as path from 'path';
-import { ActivityLog } from '../activityLog';
-import { Dispatcher, currentAction, recordCommand, viaApi, type DispatchHost } from '../dispatch';
-import type { MessageCtx } from '../messages';
-import type { ToHost, ToWebview } from '../protocol';
+import { ActivityLog } from '../window/activityLog';
+import { Dispatcher, currentAction, recordCommand, viaApi, type DispatchHost } from '../window/dispatch';
+import type { MessageCtx } from '../window/messages';
+import type { ToHost, ToWebview } from '../window/protocol';
 
 const root = path.resolve('repo-a');
 const other = path.resolve('repo-b');

@@ -2,11 +2,11 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import { readFileSync } from 'fs';
 import * as path from 'path';
-import { parseDiff } from '../diff';
+import { parseDiff } from '../git/diff';
 import {
   DETAILS_TO_HOST_TYPES, REFS_TO_HOST_TYPES, TO_DETAILS_TYPES, TO_GRAPH_TYPES, TO_HOST_TYPES, TO_REFS_TYPES, TO_WEBVIEW_TYPES, diffPayload, isToHost, sanitizeLook, sanitizeRevealTarget, sanitizeSelection,
-} from '../protocol';
-import { DETAILS_SCRIPTS, MAIN_SCRIPTS, REFS_SCRIPTS } from '../webviewAssets';
+} from '../window/protocol';
+import { DETAILS_SCRIPTS, MAIN_SCRIPTS, REFS_SCRIPTS } from '../views/webviewAssets';
 
 const read = (rel: string) => readFileSync(path.join(__dirname, rel), 'utf8');
 const mainJs = read('../../media/main.js');
@@ -83,12 +83,12 @@ describe('contract with the scripts of the main view', () => {
   });
 
   test('a status event that leaves the lists alone still has the diff read again: only its content may have changed', () => {
-    assert.match(read('../../src/controller.ts'), /if \(sig === this\.lastSig\) \{ if \(!listsSent\) this\.post\(\{ type: 'recheck' \}\); return; \}/);
+    assert.match(read('../../src/window/controller.ts'), /if \(sig === this\.lastSig\) \{ if \(!listsSent\) this\.post\(\{ type: 'recheck' \}\); return; \}/);
     assert.match(mainJs, /case 'recheck': local\.load\(selection\.target\(\)\); break;/);
   });
 
   test('the panel builds its own packet: it tells the view about the remotes the same way as readSnapshot', () => {
-    assert.match(read('../../src/controller.ts'), /buildSnapshot\(\{[^}]*\.\.\.remoteFields\(s\.remotes\)/);
+    assert.match(read('../../src/window/controller.ts'), /buildSnapshot\(\{[^}]*\.\.\.remoteFields\(s\.remotes\)/);
   });
 
   test('only main.js talks to the host, through one handle', () => {
@@ -96,12 +96,12 @@ describe('contract with the scripts of the main view', () => {
     for (const media of MAIN_SCRIPTS.filter(f => f !== 'main.js')) {
       assert.doesNotMatch(read(`../../media/${media}`), /acquireVsCodeApi/, `${media} posts through main.js`);
     }
-    const controller = read('../../src/controller.ts');
+    const controller = read('../../src/window/controller.ts');
     assert.match(controller, /for \(const surface of to\) surface\.post\(\{ \.\.\.msg, root: repo\?\.rootUri\.fsPath \}\)/, 'the controller stamps its answers');
     assert.equal(controller.match(/surface\.post\(/g)?.length, 2, 'all of them go through post()');
     assert.match(controller, /private post\(msg: ToWebview, .*, to = targets\(msg, this\.surfaces, origin\.getStore\(\)\)\)/, 'post() sends where routing.ts says');
     assert.doesNotMatch(controller, /postMessage\(/, 'the controller sends through its surface only');
-    assert.equal(read('../../src/panel.ts').match(/webview\.postMessage\(/g)?.length, 1, 'the panel hands the surface on, nothing of its own');
+    assert.equal(read('../../src/views/panel.ts').match(/webview\.postMessage\(/g)?.length, 1, 'the panel hands the surface on, nothing of its own');
   });
 
   test('every message the scripts of the main view send is part of ToHost', () => {

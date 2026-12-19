@@ -1,5 +1,5 @@
 import type { ToHost } from './protocol';
-import { stashLabel } from './changes';
+import { stashLabel } from '../git/changes';
 
 /** One Git command an action ran. `output` is what Git printed (stdout and stderr together). */
 export interface LoggedCommand {

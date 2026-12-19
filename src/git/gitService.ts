@@ -15,12 +15,12 @@ import {
 import type { Repository } from './git';
 import { parseDiff, worktreeLine } from './diff';
 import { LABEL_BASE, LABEL_OURS, LABEL_THEIRS, parseMergeFile, type ParsedMerge } from './merge';
-import { isInside } from './paths';
-import { t } from './i18n';
+import { isInside } from '../shared/paths';
+import { t } from '../shared/i18n';
 import { Leftovers } from './leftovers';
 
 // The plan of an interactive rebase is shared with the dialog (media/rebaseplan.js)
-const { build: buildRebasePlan } = require('../media/rebaseplan.js') as {
+const { build: buildRebasePlan } = require('../../media/rebaseplan.js') as {
   build(entries: PlanEntry[], messagePath: (n: number) => string): { todo: string; messages: string[] };
 };
 

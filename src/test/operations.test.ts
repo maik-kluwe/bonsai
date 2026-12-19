@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import { strict as assert } from 'assert';
 import {
   MERGE_OPTIONS, apiErrorMessage, cherryPickArgs, mergeArgs, parsePreview, previewArgs, rebaseArgs, revertArgs, unsupportedWithConflicts,
-} from '../operations';
+} from '../git/operations';
 
 describe('mergeArgs', () => {
   test('each option maps to its Git flag', () => {
@@ -75,7 +75,7 @@ describe('rebaseArgs', () => {
 
 describe('replaySteps', () => {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { replaySteps } = require('../operations') as typeof import('../operations');
+  const { replaySteps } = require('../git/operations') as typeof import('../git/operations');
 
   test('counts the commits to replay, not the todo lines', () => {
     const cases: [string, string, string, { step: number; total: number }][] = [

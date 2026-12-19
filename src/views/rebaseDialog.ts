@@ -1,10 +1,10 @@
 import { REBASE_SCRIPTS, scriptTags } from './webviewAssets';
-import { Status, type Repository } from './git';
-import type { GitService, RebaseRange } from './gitService';
-import { planEntries, type Choice } from './interactiveRebase';
-import { lang, strings, t } from './i18n';
-import { finish } from './flows';
-import type { Ui } from './ui';
+import { Status, type Repository } from '../git/git';
+import type { GitService, RebaseRange } from '../git/gitService';
+import { planEntries, type Choice } from '../git/interactiveRebase';
+import { lang, strings, t } from '../shared/i18n';
+import { finish } from '../window/flows';
+import type { Ui } from '../window/ui';
 
 /** The page of the interactive rebase dialog. Like the main page it knows nothing of VS Code, so the tests can build it. */
 export function rebasePageHtml(o: { nonce: string; cspSource: string; css: string; uri: (file: string) => string }): string {

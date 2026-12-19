@@ -1,6 +1,6 @@
 import * as assert from 'assert';
-import { computeGraph, visibleRows } from '../graph';
-import { withStashes } from '../gitService';
+import { computeGraph, visibleRows } from '../data/graph';
+import { withStashes } from '../git/gitService';
 
 // History (newest first):
 //   M   merge(A2, B1)

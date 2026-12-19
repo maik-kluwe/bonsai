@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import * as path from 'path';
-import type { Repository } from '../git';
+import type { Repository } from '../git/git';
 
 // A small stand-in for `vscode`, so that the real panel.ts and controller.ts can be loaded in Node. Importing this file
 // installs it: import it before anything that requires `vscode`, and require those modules afterwards.
