@@ -1,8 +1,8 @@
-import { CHECKOUT_MODES, type Answer, type Question, type ToWebview } from './protocol';
-import type { CheckoutUi, PickItem, PickOptions, Ui } from './ui';
+import { CHECKOUT_MODES, sanitizePullAnswer, type Answer, type Question, type ToWebview } from './protocol';
+import type { CheckoutUi, PickItem, PickOptions, PullUi, Ui } from './ui';
 
 /** The questions of `Ui` that Bonsai asks in its own windows. */
-export type PromptUi = Pick<Ui, 'confirm' | 'choose' | 'input' | 'pick' | 'pickMany'> & CheckoutUi;
+export type PromptUi = Pick<Ui, 'confirm' | 'choose' | 'input' | 'pick' | 'pickMany'> & CheckoutUi & PullUi;
 
 /**
  * Asks the user in the webview and waits for the answer. One question is open at a time; whatever ends it without an
@@ -57,6 +57,7 @@ export class Prompts {
       const i = this.index(await this.ask({ kind: 'checkout', info }), CHECKOUT_MODES.length);
       return i === undefined ? undefined : CHECKOUT_MODES[i];
     },
+    pull: async (info, update) => sanitizePullAnswer(await this.ask({ kind: 'pull', info, ...(update && { update: true as const }) })),
     pickMany: async <T extends PickItem>(items: T[], o: PickOptions) => {
       const answer = await this.ask(list('many', items, o));
       return Array.isArray(answer) ? items.filter((_, i) => answer.includes(i)) : undefined;

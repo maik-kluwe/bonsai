@@ -3,7 +3,7 @@ import * as path from 'path';
 import { AsyncLocalStorage } from 'async_hooks';
 import type { API, Change, Repository } from '../git/git';
 import { GitService, type CommitInfo, type MergeState, type RefInfo } from '../git/gitService';
-import { preferredRepo, sameRepo } from '../shared/paths';
+import { preferredRepo, sameRepo, sameRoot } from '../shared/paths';
 import type { ChangeItem } from '../git/changes';
 import { changeItems, readLocalDiff, remoteFields } from './readSnapshot';
 import { avatarHashes } from '../data/avatars';
@@ -20,14 +20,14 @@ import { findChange } from './flows';
 import { vscodeUi } from './ui';
 import { t } from '../shared/i18n';
 import { openInteractiveRebase } from '../views/rebasePanel';
-import { ActivityLog } from './activityLog';
+import { ActivityLog, describeAction } from './activityLog';
 import { targets, type Surface } from './routing';
 
 /** Where the host keeps the look of the diff toolbar (globalState). */
 const LOOK_KEY = 'bonsai.diffLook';
 
 /** What only the graph view shows of an action: its questions and its dialogs. */
-const DIALOGS: readonly ToWebview['type'][] = ['ask', 'pullInfo', 'pushResult', 'conflicts'];
+const DIALOGS: readonly ToWebview['type'][] = ['ask', 'pushResult', 'conflicts'];
 
 /** The repository that was shown when the message being handled arrived; its answers and questions are about that one. */
 const messageRepo = new AsyncLocalStorage<Repository | undefined>();
@@ -101,6 +101,8 @@ export class BonsaiController implements vscode.Disposable {
   private detailsShown = false;
   /** What the graph views were told last: whether a view of the refs is attached and visible (`refsView`). */
   private refsShown = false;
+  /** The roots of the repositories an action of the log is running in (one entry per action), for the question before a repository is closed. */
+  private readonly acting: string[] = [];
 
   /**
    * Made when Bonsai is opened the first time, and kept by the extension until it is deactivated; a closed tab only
@@ -160,7 +162,10 @@ export class BonsaiController implements vscode.Disposable {
     if (!isToHost(m) || !this.surfaces.has(from)) return;
     if (from.kind === 'refs' && !REFS_TO_HOST_TYPES.includes(m.type)) return;
     if (from.kind === 'details' && !DETAILS_TO_HOST_TYPES.includes(m.type)) return;
-    void origin.run(from, () => messageRepo.run(this.repo, () => this.dispatcher.receive(m)));
+    const root = describeAction(m) && this.repo?.rootUri.fsPath;
+    if (root) this.acting.push(root);
+    const run = origin.run(from, () => messageRepo.run(this.repo, () => this.dispatcher.receive(m)));
+    if (root) void run.finally(() => this.acting.splice(this.acting.indexOf(root), 1));
   }
 
   /** The view is visible again: read soon. What changed while no view was visible has not been read. */
@@ -451,6 +456,8 @@ export class BonsaiController implements vscode.Disposable {
       case 'activity': this.post({ type: 'activity', entries: activity.entries }); return true;
       case 'refresh': this.logCache = undefined; this.lastSig = undefined; await this.repo?.status(); this.refresh(); return true;
       case 'selectRepo': this.pickRepo(m.root, true); return true;
+      case 'addRepo': await this.addRepo(); return true;
+      case 'closeRepo': await this.closeRepo(m.root); return true;
       case 'loadMore':
         this.logLimit += vscode.workspace.getConfiguration('bonsai').get<number>('maxCommits', 1000);
         this.refresh();
@@ -458,6 +465,52 @@ export class BonsaiController implements vscode.Disposable {
       case 'copy': await vscode.env.clipboard.writeText(m.text); return true;
     }
     return false;
+  }
+
+  /**
+   * Asks for a folder and opens the repository in it, or in the nearest folder above it that is one (the Git extension
+   * decides), then shows it. A folder that is in none says so and changes nothing.
+   */
+  private async addRepo() {
+    const picked = await vscode.window.showOpenDialog({
+      canSelectFolders: true, canSelectFiles: false, canSelectMany: false,
+      title: t('addRepoTitle'), openLabel: t('addRepoOpen'),
+      defaultUri: this.repo && vscode.Uri.joinPath(this.repo.rootUri, '..'),
+    });
+    const folder = picked?.[0];
+    if (!folder) return;
+    let opened: Repository | null;
+    try {
+      opened = await this.git.openRepository(folder);
+    } catch (e) {
+      void vscode.window.showErrorMessage(`Bonsai: ${t('addRepoFailed', String((e as Error).message ?? e))}`);
+      return;
+    }
+    // Only a repository the Git extension lists can be shown; pickRepo of a root it does not know would show none
+    const listed = opened && this.git.repositories.find(r => sameRepo(r, opened!));
+    if (!listed) { void vscode.window.showWarningMessage(t('notARepo', folder.fsPath)); return; }
+    this.pickRepo(listed.rootUri.fsPath, true);
+  }
+
+  /**
+   * Closes a repository as Source Control does ("Close Repository"): it leaves Bonsai and Source Control, while the
+   * folder stays in the workspace and on disk. The Git API has no way to close one, so the command of the Git extension
+   * does it, given the root of the repository (it takes a repository, a Source Control handle or a Uri). With changes,
+   * a running action or an open question in it, the user is asked first.
+   */
+  private async closeRepo(root: string) {
+    const find = () => this.git.repositories.find(r => sameRoot(r.rootUri.fsPath, root));
+    const repo = find();
+    if (!repo) return;
+    const s = repo.state;
+    const open = s.indexChanges.length + s.workingTreeChanges.length + s.mergeChanges.length + s.untrackedChanges.length > 0
+      || !!s.rebaseCommit || this.acting.some(r => sameRoot(r, root)) || (this.prompts.open && sameRepo(repo, this.repo));
+    if (open && !await vscodeUi.confirm(t('closeRepoAsk', path.basename(root)), t('closeRepoAction'), t('closeRepoDetail'))) return;
+    const now = find(); // it may have gone while the question was open
+    if (!now) return;
+    await vscode.commands.executeCommand('git.close', now.rootUri);
+    // The Git extension tells of it (onDidCloseRepository), too; this is for the repository shown and does not wait for that
+    this.pickRepo(undefined, true);
   }
 
   /** What needs the window: editors, the clipboard, the rebase dialog. */

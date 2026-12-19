@@ -4,12 +4,12 @@ import { Status, type Change, type Repository } from '../git/git';
 import { GitService } from '../git/gitService';
 import type { Trace } from '../git/gitRunner';
 import type { MessageCtx } from '../window/messages';
-import type { CheckoutInfo, CheckoutMode, ToWebview } from '../window/protocol';
-import type { CheckoutUi, PickItem, Ui } from '../window/ui';
+import type { CheckoutInfo, CheckoutMode, PullAnswer, PullInfo, ToWebview } from '../window/protocol';
+import type { CheckoutUi, PickItem, PullUi, Ui } from '../window/ui';
 import { TestRepo } from './helpers';
 
 /** A Ui that answers from fields instead of asking, and notes what it was asked. */
-export class ScriptedUi implements Ui, CheckoutUi {
+export class ScriptedUi implements Ui, CheckoutUi, PullUi {
   /** One line per question: `confirm: <message>`, `choose: <message>`, … */
   asked: string[] = [];
   informed: { message: string; detail: string }[] = [];
@@ -45,6 +45,21 @@ export class ScriptedUi implements Ui, CheckoutUi {
     this.asked.push(`checkout: ${info.ref}`);
     this.checkoutInfo = info;
     return this.checkoutAnswer(info);
+  }
+  /**
+   * Every time the pull dialog was asked, what it showed; and what it answers (undefined: cancelled). The answer may change
+   * the repository first, as the user can while the dialog is open, and may choose another remote or branch, which asks again.
+   */
+  pullInfos: PullInfo[] = [];
+  /** Whether each of those asks was the second look at a choice made in the open dialog. */
+  pullUpdates: boolean[] = [];
+  pullAnswer: (info: PullInfo) => PullAnswer | undefined | Promise<PullAnswer | undefined> = info =>
+    ({ pull: { remote: info.remote, branch: info.branch ?? '', rebase: info.last?.rebase ?? info.rebase, stash: info.last?.stash ?? false } });
+  async pull(info: PullInfo, update = false) {
+    this.asked.push(`pull: ${info.remote}/${info.branch ?? ''}`);
+    this.pullInfos.push(info);
+    this.pullUpdates.push(update);
+    return this.pullAnswer(info);
   }
   /** The files the last conflict dialog named. */
   conflictFiles: string[] = [];

@@ -13,7 +13,7 @@ import type { RefsData, Snapshot } from '../data/snapshot';
 
 /**
  * The repository a message is about, by its root path. The view stamps every message with the one it shows (from the
- * first `repos` on; `selectRepo` keeps its own `root`), and the host drops one meant for a repository it no longer
+ * first `repos` on; `selectRepo` and `closeRepo` keep their own `root`), and the host drops one meant for a repository it no longer
  * shows. The host stamps its answers with the repository they belong to (all but `repos`, `activity` and `look`), and
  * the view drops those that are not about the one it shows.
  */
@@ -23,6 +23,10 @@ export interface RepoStamp { root?: string }
 export type ToHost = RepoStamp & (
   | { type: 'ready' }
   | { type: 'selectRepo'; root: string }
+  /** From a list of the refs: the host asks for a folder and opens the repository in it (or the one above it), then shows it. */
+  | { type: 'addRepo' }
+  /** From a list of the refs: closes the repository `root`, as Source Control does; the folder and its files stay. The host asks first when it has changes or a running action. */
+  | { type: 'closeRepo'; root: string }
   | { type: 'refresh' }
   /** The list reached its end and the log may hold more commits. */
   | { type: 'loadMore' }
@@ -32,13 +36,11 @@ export type ToHost = RepoStamp & (
   /** From one remote, or from all of them without `remote`; branches that are gone on the server are removed. */
   | { type: 'fetch'; remote?: string }
   /**
-   * The Pull button and "Pull <upstream>": the host fetches the upstream's remote, then answers with `pullInfo`, which
-   * opens the dialog. "Pull into" names a remote branch such as origin/feat/x as `ref`, which the dialog starts with.
-   * The open dialog sends `source` when the user picks another remote or branch; that answer is an `update`.
+   * The Pull button and "Pull <upstream>". The host asks (`ask` with a `pull` question, from what is known locally, without
+   * fetching) and waits for the `answer`; the pull itself fetches. "Pull into" names a remote branch such as origin/feat/x
+   * as `ref`, which the dialog starts with.
    */
-  | { type: 'pullPrepare'; ref?: string; source?: PullSource }
-  /** The dialog's answer: merge or rebase the fetched remote branch into `into`, with local changes stashed and reapplied or not. */
-  | { type: 'pull'; remote: string; branch: string; into: string; rebase: boolean; stash: boolean }
+  | { type: 'pull'; ref?: string }
   | { type: 'push'; branch: string; remote: string; remoteBranch: string; track: boolean; tags: boolean; force: boolean }
   | { type: 'openUrl'; url: string }
   | { type: 'details'; hash: string; stash?: boolean }
@@ -145,8 +147,8 @@ export function sanitizeRevealTarget(v: unknown): RevealTarget | undefined {
     : undefined;
 }
 
-/** The text of a field, or the indexes of the chosen buttons or entries. */
-export type Answer = string | number[];
+/** The text of a field, the indexes of the chosen buttons or entries, or what the pull dialog decided. */
+export type Answer = string | number[] | PullAnswer;
 
 /** A question the view shows in a window of its own (`Ui` in ui.ts; the list kinds are its pick and pickMany). */
 export type Question =
@@ -157,7 +159,13 @@ export type Question =
     items: { label: string; description?: string; detail?: string; picked?: boolean }[];
   }
   /** Fork's checkout dialog; answered with the index of the chosen `CHECKOUT_MODES` entry. */
-  | { kind: 'checkout'; info: CheckoutInfo };
+  | { kind: 'checkout'; info: CheckoutInfo }
+  /**
+   * The pull dialog. It is answered with a `PullAnswer`: either the pull, or another remote or branch, which the host reads
+   * and asks again with `update` (the dialog stays open and keeps its boxes). An `update` that no dialog waits for in the
+   * view is answered with nothing.
+   */
+  | { kind: 'pull'; info: PullInfo; update?: true };
 
 /** Parsed diff as the webview renders it. */
 export interface DiffPayload {
@@ -223,10 +231,6 @@ export type ToGraph = RepoStamp & (
   | { type: 'ask'; id: number; question: Question }
   /** What the server said to a push (GitLab's link for a merge request). */
   | { type: 'pushResult'; output: string }
-  /** What the pull dialog shows, once the remote is fetched; `update` answers a choice made in the open dialog. */
-  | { type: 'pullInfo'; info: PullInfo; update?: true }
-  /** That choice could not be fetched or read: the dialog stops waiting for it. */
-  | { type: 'pullInfo'; update: true; failed: PullSource }
   /** An operation stopped on conflicts: which files, and what Git printed. */
   | { type: 'conflicts'; files: string[]; output: string }
   | BranchCreatedMessage
@@ -251,7 +255,8 @@ export interface PullSource { remote: string; branch?: string }
 
 /**
  * What the pull dialog needs: the remotes and their branches, the choice, what the local changes would meet (when a
- * branch is chosen), and whether the user's Git setting is to rebase.
+ * branch is chosen), and whether the user's Git setting is to rebase. All of it is what the repository knows without
+ * asking the server: the numbers are those of the last fetch.
  */
 export interface PullInfo extends PullSource, Partial<PullPreview> {
   /** The remotes and the names of their branches, read after the fetch; the host splits the names, as a remote may be called up/stream. */
@@ -264,6 +269,31 @@ export interface PullInfo extends PullSource, Partial<PullPreview> {
   rebase: boolean;
   /** What the user ticked the last time they pulled. */
   last?: PullChoice;
+  /** The remote and branch chosen could not be read: nothing can be pulled until another choice is made. */
+  failed?: true;
+}
+
+/** What the pull dialog answers: the pull as chosen, or another remote or branch (the host reads it and asks again). */
+export type PullAnswer =
+  | { pull: { remote: string; branch: string; rebase: boolean; stash: boolean } }
+  | { choose: PullSource };
+
+/** A received answer with nothing but its known fields; undefined when it is none. */
+export function sanitizePullAnswer(v: unknown): PullAnswer | undefined {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const str = (x: unknown) => (typeof x === 'string' && x ? x : undefined);
+  if (typeof o.pull === 'object' && o.pull !== null) {
+    const p = o.pull as Record<string, unknown>;
+    const remote = str(p.remote), branch = str(p.branch);
+    return remote && branch && typeof p.rebase === 'boolean' && typeof p.stash === 'boolean' ? { pull: { remote, branch, rebase: p.rebase, stash: p.stash } } : undefined;
+  }
+  if (typeof o.choose === 'object' && o.choose !== null) {
+    const c = o.choose as Record<string, unknown>;
+    const remote = str(c.remote), branch = str(c.branch);
+    return remote ? { choose: { remote, ...(branch && { branch }) } } : undefined;
+  }
+  return undefined;
 }
 
 /** The two boxes of the pull dialog. */
@@ -287,7 +317,7 @@ export function sanitizeLook(v: unknown): LookState {
 
 /** Runtime lists of the message types; `satisfies` makes the compiler fail when a union member is missing here. */
 export const TO_HOST_TYPES = Object.keys({
-  ready: 0, selectRepo: 0, refresh: 0, loadMore: 0, saveLook: 0, action: 0, fetch: 0, pullPrepare: 0, pull: 0, push: 0, openUrl: 0, details: 0, fileDiff: 0, openDiff: 0, checkout: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0, createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0,
+  ready: 0, selectRepo: 0, addRepo: 0, closeRepo: 0, refresh: 0, loadMore: 0, saveLook: 0, action: 0, fetch: 0, pull: 0, push: 0, openUrl: 0, details: 0, fileDiff: 0, openDiff: 0, checkout: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0, createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0,
   copy: 0, stashAction: 0, stashFiles: 0, stage: 0, unstage: 0, discard: 0, openChange: 0, openFile: 0, loadDiff: 0, hunk: 0, lines: 0,
   resolveUsing: 0, mergeEditor: 0, mergeInputs: 0, mergeResolve: 0, mergeAbort: 0, merge: 0, cherryPick: 0, revert: 0, reset: 0, rebase: 0, interactiveRebase: 0, interactiveRebaseOnto: 0, compareLocal: 0, copyCommitInfo: 0, savePatch: 0, rebaseContinue: 0, rebaseSkip: 0, commit: 0, lastMessage: 0, recentMessages: 0, activity: 0, answer: 0,
   reveal: 0, selection: 0, openDetails: 0, closeDetails: 0,
@@ -299,7 +329,7 @@ export const TO_HOST_TYPES = Object.keys({
  * answers of the dialogs (`answer`, `push`) come from the graph view, which shows the dialogs.
  */
 export const REFS_TO_HOST_TYPES = Object.keys({
-  ready: 0, selectRepo: 0, refresh: 0, fetch: 0, pullPrepare: 0, checkout: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0,
+  ready: 0, selectRepo: 0, addRepo: 0, closeRepo: 0, refresh: 0, fetch: 0, pull: 0, checkout: 0, createBranchAt: 0, deleteBranch: 0, deleteRemoteBranch: 0, renameBranch: 0, setTracking: 0,
   createTagAt: 0, deleteTag: 0, pushTag: 0, fastForward: 0, stashAction: 0, merge: 0, rebase: 0, interactiveRebaseOnto: 0, copy: 0, reveal: 0,
 } satisfies Partial<Record<ToHost['type'], 0>>) as ToHost['type'][];
 
@@ -313,7 +343,7 @@ export const DETAILS_TO_HOST_TYPES = Object.keys({
 } satisfies Partial<Record<ToHost['type'], 0>>) as ToHost['type'][];
 
 export const TO_GRAPH_TYPES = Object.keys({
-  data: 0, repos: 0, pushResult: 0, pullInfo: 0, conflicts: 0, branchCreated: 0, details: 0, fileDiff: 0, diff: 0, mergeInputs: 0, lastMessage: 0, recentMessages: 0, committed: 0, activity: 0, look: 0, recheck: 0, ask: 0, reveal: 0, error: 0,
+  data: 0, repos: 0, pushResult: 0, conflicts: 0, branchCreated: 0, details: 0, fileDiff: 0, diff: 0, mergeInputs: 0, lastMessage: 0, recentMessages: 0, committed: 0, activity: 0, look: 0, recheck: 0, ask: 0, reveal: 0, error: 0,
   detailsTab: 0, refsView: 0,
 } satisfies Record<ToGraph['type'], 0>);
 

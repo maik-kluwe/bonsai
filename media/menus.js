@@ -57,11 +57,11 @@
       const sync = kind === 'head' ? [
         // A diverged branch cannot fast-forward; the checked-out one has Pull
         ...(tracked && !current && behind && !ahead ? [send(t('fastForwardEntry', upstream), { type: 'fastForward', name })] : []),
-        ...(tracked && current ? [send(t('pullEntry', upstream), { type: 'pullPrepare' })] : []),
+        ...(tracked && current ? [send(t('pullEntry', upstream), { type: 'pull' })] : []),
         { label: t('pushEntry'), ui: { name: 'openPushDlg', arg: name } },
       ] : kind === 'tag' ? [send(t('pushEntry'), { type: 'pushTag', name })]
         // The pull dialog, with this branch chosen (the host splits remote and branch)
-        : kind === 'remote' && currentBranch ? [send(t('pullIntoEntry', currentBranch), { type: 'pullPrepare', ref: name })] : [];
+        : kind === 'remote' && currentBranch ? [send(t('pullIntoEntry', currentBranch), { type: 'pull', ref: name })] : [];
       const local = kind === 'head' ? [send(t('trackingEntry'), { type: 'setTracking', name }), send(t('renameEntry'), { type: 'renameBranch', name })] : [];
       // Git refuses to delete the checked-out branch, so it is not offered
       const type = { remote: 'deleteRemoteBranch', tag: 'deleteTag', head: name !== currentBranch ? 'deleteBranch' : '' }[kind];
@@ -214,7 +214,20 @@
         : [{ label: t('noRecent') }];
     }
 
-    return { stash, ref, dropBranch, commit, checkoutChoices, detailFile, changes, diffLine, stashDropdown, recentMessages };
+    /**
+     * The open repositories in the header of the view of the refs: a click on one shows it (`checked` marks the one shown),
+     * `close` is what the ✕ at its end sends, and the last entry opens a folder to add a repository from. `repos` are
+     * { root, name } as in the host's `repos`.
+     */
+    function repos({ repos, selected }) {
+      return [
+        ...repos.map(r => ({ label: r.name, title: r.root, checked: r.root === selected, msg: { type: 'selectRepo', root: r.root }, close: { type: 'closeRepo', root: r.root } })),
+        ...(repos.length ? [null] : []),
+        send(t('addRepoEntry'), { type: 'addRepo' }),
+      ];
+    }
+
+    return { stash, ref, dropBranch, commit, checkoutChoices, detailFile, changes, diffLine, stashDropdown, recentMessages, repos };
   }
 
   /**

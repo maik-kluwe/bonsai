@@ -52,6 +52,15 @@ describe('a message that was stamped for another repository', () => {
     assert.deepEqual(calls.own, ['resolveUsing', 'resolveUsing', 'copy'], 'an unbound type reaches the controller');
     assert.deepEqual(calls.dropped, []);
   });
+
+  test('adding and closing a repository are not about the one shown: `closeRepo` names its own, `addRepo` none', async () => {
+    const { calls, dispatcher } = setup();
+    await dispatcher.receive({ type: 'closeRepo', root: other }); // the view shows `root`, the one to close is `other`
+    await dispatcher.receive({ type: 'addRepo', root });
+    await dispatcher.receive({ type: 'addRepo', root: other });
+    assert.deepEqual(calls.dropped, []);
+    assert.deepEqual(calls.own, ['closeRepo', 'addRepo', 'addRepo'], 'all three reach the controller whatever the stamp');
+  });
 });
 
 describe('an action', () => {

@@ -219,9 +219,9 @@ export class Scenario {
       const target = sanitizeRevealTarget(m.target);
       if (target) this.send({ type: 'reveal', target });
     } else if (!isRepoMessage(m)) {
-      // Kept without the stamp, which only says which repository the view showed (`selectRepo` has its own `root`)
+      // Kept without the stamp, which only says which repository the view showed (`selectRepo` and `closeRepo` have their own `root`)
       const { root: _stamp, ...rest } = m;
-      this.windowMessages.push((m.type === 'selectRepo' ? m : rest) as ToHost);
+      this.windowMessages.push((m.type === 'selectRepo' || m.type === 'closeRepo' ? m : rest) as ToHost);
     } else {
       return false;
     }

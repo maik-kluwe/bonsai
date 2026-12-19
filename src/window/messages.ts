@@ -1,10 +1,10 @@
-import { diffPayload, type PullInfo, type ToHost, type ToWebview } from './protocol';
+import { diffPayload, type ToHost, type ToWebview } from './protocol';
 import { parseDiff } from '../git/diff';
 import { commitDiffRefs } from '../git/diffTargets';
 import { readImages, refSource } from '../git/images';
 import {
   applyHunk, applyLines, discardFiles, runAbort, runAction, runBranchAt, runCheckout, runCherryPick, runCommit, runMerge, runNewBranch, runPush,
-  runDeleteBranch, runDeleteRemoteBranch, runDeleteTag, runFastForward, runFetch, runPull, runPullPrepare, runPushTag, runRenameBranch, runSavePatch, runTagAt, runTracking, runRebase, runRebaseContinue, runRebaseSkip, runReset, runRevert, runStashAction, runStashFiles, stageFiles, unstageFiles, type FlowCtx,
+  runDeleteBranch, runDeleteRemoteBranch, runDeleteTag, runFastForward, runFetch, runPull, runPushTag, runRenameBranch, runSavePatch, runTagAt, runTracking, runRebase, runRebaseContinue, runRebaseSkip, runReset, runRevert, runStashAction, runStashFiles, stageFiles, unstageFiles, type FlowCtx,
 } from './flows';
 
 /** What a message handler may use: the flow context and a way to answer the webview. */
@@ -17,16 +17,16 @@ export interface MessageCtx extends FlowCtx {
  * repository, paging the log, opening editors, the clipboard, showing a ref in the graph. Everything else is in `repoHandlers`.
  */
 export const VIEW_TYPES = [
-  'ready', 'selectRepo', 'refresh', 'loadMore', 'saveLook', 'activity', 'copy', 'openDiff', 'openChange', 'openFile', 'loadDiff',
+  'ready', 'selectRepo', 'addRepo', 'closeRepo', 'refresh', 'loadMore', 'saveLook', 'activity', 'copy', 'openDiff', 'openChange', 'openFile', 'loadDiff',
   'mergeEditor', 'interactiveRebase', 'interactiveRebaseOnto', 'compareLocal', 'copyCommitInfo', 'openUrl', 'answer', 'reveal',
   'selection', 'openDetails', 'closeDetails',
 ] as const satisfies readonly ToHost['type'][];
 
 /**
  * The messages that are not about the repository on screen, so their stamp (`root`) does not matter: everything else
- * the view sent for a repository it showed before a switch is dropped. `selectRepo` names the one to show next.
+ * the view sent for a repository it showed before a switch is dropped. `selectRepo` names the one to show next, `closeRepo` the one to close, `addRepo` has none.
  */
-export const UNBOUND_TYPES: readonly ToHost['type'][] = ['ready', 'answer', 'selectRepo', 'saveLook', 'activity', 'copy', 'openDetails', 'closeDetails'];
+export const UNBOUND_TYPES: readonly ToHost['type'][] = ['ready', 'answer', 'selectRepo', 'addRepo', 'closeRepo', 'saveLook', 'activity', 'copy', 'openDetails', 'closeDetails'];
 
 export type ViewType = typeof VIEW_TYPES[number];
 export type RepoType = Exclude<ToHost['type'], ViewType>;
@@ -52,18 +52,6 @@ async function announceBranch(c: MessageCtx, created: Promise<string | undefined
 export const repoHandlers: { [K in RepoType]: Handler<K> } = {
   action: { run: (m, c) => (m.action === 'branch' ? announceBranch(c, runNewBranch(c)) : runAction(c, m.action)) },
   fetch: { run: (m, c) => runFetch(c, m.remote) },
-  pullPrepare: {
-    run: async (m, c) => {
-      let info: PullInfo | undefined;
-      try {
-        info = await runPullPrepare(c, m);
-      } finally {
-        // The open dialog waits for the answer to the user's choice; a failure is not `error` (that is for reads only)
-        if (!info && m.source) c.post({ type: 'pullInfo', update: true, failed: m.source });
-      }
-      if (info) c.post({ type: 'pullInfo', info, ...(m.source && { update: true as const }) });
-    },
-  },
   pull: { run: (m, c) => runPull(c, m) },
   push: {
     run: async (m, c) => {

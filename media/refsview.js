@@ -36,6 +36,7 @@
 
   const $ = (/** @type {string} */ s) => /** @type {HTMLElement} */ (document.querySelector(s));
   const refsEl = $('#refs'), menu = $('#menu'), errorEl = $('#error'), countEl = $('#changes-count');
+  const repoBtn = $('#repo-btn'), repoNameEl = $('#repo-name'), noRepoEl = $('#norepo');
   const filterEl = /** @type {HTMLInputElement} */ ($('#ref-filter'));
   /** @param {HTMLElement} el @param {string} sel */
   const closest = (el, sel) => /** @type {HTMLElement | null} */ (el.closest(sel));
@@ -49,6 +50,20 @@
   /** A branch just created, until the refs with it have come. */
   /** @type {string | null} */
   let newBranch = null;
+
+  /** The open repositories and the one shown, as the last `repos` named them. */
+  /** @type {{ root: string, name: string }[]} */
+  let repoList = [];
+  /** @type {string | undefined} */
+  let repoSelected;
+
+  /** The name of the repository shown in the header; with none open, the way to add one replaces the lists. */
+  function renderRepoBar() {
+    repoNameEl.textContent = repoList.find(r => r.root === repoSelected)?.name ?? t('noRepo');
+    const none = repoList.length === 0;
+    noRepoEl.hidden = !none;
+    for (const el of [$('#nav'), filterEl, refsEl]) el.hidden = none;
+  }
 
   /** `repos` names the repository to show; another one than before empties the view until its refs come. */
   function showRepo(/** @type {string | undefined} */ root) {
@@ -70,7 +85,12 @@
     // About a repository that is no longer shown
     if (!stamp.accepts(m)) return;
     switch (m.type) {
-      case 'repos': showRepo(m.selected); break;
+      case 'repos':
+        repoList = m.repos;
+        repoSelected = m.selected;
+        renderRepoBar();
+        showRepo(m.selected);
+        break;
       case 'refsData':
         state.update(m);
         changeCount = m.changeCount ?? 0;
@@ -165,18 +185,23 @@
   function usable(items) {
     const out = [];
     for (const it of items) {
-      if (!it ? out.length && out[out.length - 1] : 'head' in it || (it.msg && allowed.includes(it.msg.type))) out.push(it);
+      if (!it ? out.length && out[out.length - 1] : 'head' in it || (it.msg && allowed.includes(it.msg.type))) {
+        out.push(it && it.close && !allowed.includes(it.close.type) ? { ...it, close: undefined } : it);
+      }
     }
     while (out.length && !out[out.length - 1]) out.pop();
     return out;
   }
 
-  /** The menu, drawn as in the graph view (the same classes of main.css). @param {MouseEvent} e @param {any[]} all */
+  /** The menu, drawn as in the graph view (the same classes of main.css). @param {{ clientX: number, clientY: number }} e  where the menu opens @param {any[]} all */
   function showMenu(e, all) {
     const items = usable(all);
+    // A list of the repositories marks the one shown (`checked`) and has a ✕ to close one (`close`)
+    const marks = items.some(it => it && 'checked' in it);
     menu.innerHTML = items.map((it, i) => !it ? '<div class="msep"></div>'
       : 'head' in it ? `<div class="mhead">${esc(it.head)}</div>`
-      : `<div class="mi" data-i="${i}">${esc(it.label)}</div>`).join('');
+      : `<div class="mi" data-i="${i}"${it.title ? ` title="${esc(it.title)}"` : ''}>${marks ? `<span class="chk">${it.checked ? '✓' : ''}</span>` : ''}${esc(it.label)}`
+        + `${it.close ? `<span class="mx" data-x role="button" title="${esc(t('closeRepoTip', it.label))}" aria-label="${esc(t('closeRepoTip', it.label))}">✕</span>` : ''}</div>`).join('');
     menu.hidden = false;
     const { innerWidth: W, innerHeight: H } = window;
     menu.style.left = Math.max(0, Math.min(e.clientX, W - menu.offsetWidth - 4)) + 'px';
@@ -184,10 +209,22 @@
     menu.onclick = ev => {
       const mi = closest(/** @type {HTMLElement} */ (ev.target), '.mi');
       const it = mi ? items[Number(mi.dataset.i)] : null;
-      if (it?.msg) vscode.postMessage(it.msg);
+      const msg = closest(/** @type {HTMLElement} */ (ev.target), '[data-x]') ? it?.close : it?.msg;
+      // The repository shown is not selected again
+      if (msg && !(msg.type === 'selectRepo' && it.checked)) vscode.postMessage(msg);
       menu.hidden = true;
     };
   }
+  // The menu of the repositories: opens under the button, and the button closes it again (the press closes it first)
+  let repoMenuWasOpen = false;
+  repoBtn.addEventListener('mousedown', () => { repoMenuWasOpen = !menu.hidden; });
+  repoBtn.addEventListener('click', () => {
+    if (repoMenuWasOpen) { repoMenuWasOpen = false; return; }
+    const r = repoBtn.getBoundingClientRect();
+    showMenu({ clientX: r.left, clientY: r.bottom }, menus.repos({ repos: repoList, selected: repoSelected }));
+  });
+  $('#add-repo').addEventListener('click', () => vscode.postMessage({ type: 'addRepo' }));
+
   window.addEventListener('mousedown', e => { if (!menu.contains(/** @type {Node} */ (e.target))) menu.hidden = true; });
   window.addEventListener('blur', () => { menu.hidden = true; });
   window.addEventListener('keydown', e => { if (e.key === 'Escape') menu.hidden = true; });

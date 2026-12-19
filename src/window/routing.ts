@@ -33,7 +33,7 @@ export type Route = 'all' | 'trees' | 'graph' | 'refs' | 'details' | 'views' | '
 export const ROUTES = {
   repos: 'all', branchCreated: 'trees',
   data: 'graph', activity: 'graph', reveal: 'graph', detailsTab: 'graph', refsView: 'graph',
-  ask: 'graph', pullInfo: 'graph', pushResult: 'graph', conflicts: 'graph', recheck: 'graph',
+  ask: 'graph', pushResult: 'graph', conflicts: 'graph', recheck: 'graph',
   refsData: 'refs',
   selection: 'details',
   look: 'views',

@@ -313,17 +313,16 @@ describe('syncing from the menu', () => {
     assert.deepEqual(h.ui.asked, []);
   });
 
-  test('pull into fetches first and opens the pull dialog on that branch, which then takes what is on the server by now', async () => {
+  test('pull into opens the pull dialog on that branch without fetching, and the pull then takes what is on the server by now', async () => {
     const newest = remote('rev-parse', 'refs/heads/dev');
     const fetched: unknown[] = [];
     h.t.git('update-ref', 'refs/remotes/origin/dev', 'HEAD');
     h.repo.fetch = (async (o: unknown) => { fetched.push(o); h.t.git('fetch', '-q', 'origin'); }) as typeof h.repo.fetch;
     await h.repo.status();
-    await handleRepoMessage({ type: 'pullPrepare', ref: 'origin/dev' }, h.ctx);
-    assert.deepEqual(fetched, [{ remote: 'origin', prune: true }]);
-    const info = h.posted.flatMap(m => (m.type === 'pullInfo' && 'info' in m ? [m.info] : []));
-    assert.deepEqual(info.map(i => [i.remote, i.branch, i.into, i.behind]), [['origin', 'dev', 'main', 1]]);
-    await handleRepoMessage({ type: 'pull', remote: 'origin', branch: 'dev', into: 'main', rebase: false, stash: false }, h.ctx);
+    h.ui.pullAnswer = info => ({ pull: { remote: info.remote, branch: info.branch!, rebase: false, stash: false } });
+    await handleRepoMessage({ type: 'pull', ref: 'origin/dev' }, h.ctx);
+    assert.deepEqual(h.ui.pullInfos.map(i => [i.remote, i.branch, i.into, i.behind]), [['origin', 'dev', 'main', 0]], 'what the last fetch left');
+    assert.deepEqual(fetched, [{ remote: 'origin', prune: true }], 'the fetch came with the pull');
     assert.equal(h.t.tryGit('merge-base', '--is-ancestor', newest, 'HEAD').code, 0);
   });
 });

@@ -33,13 +33,11 @@ describe('formatCommand', () => {
 });
 
 describe('describeAction', () => {
-  test('fetch and pull: the dialog\'s choices lead to entries, the first half of a pull is a fetch', () => {
+  test('fetch and pull: the dialog\'s choices lead to entries, a pull names the branch only when it was asked for one', () => {
     assert.deepEqual(describeAction({ type: 'fetch' }), { title: 'Fetch', subtitle: undefined });
     assert.deepEqual(describeAction({ type: 'fetch', remote: 'origin' }), { title: 'Fetch', subtitle: 'origin' });
-    assert.deepEqual(describeAction({ type: 'pullPrepare' }), { title: 'Fetch' });
-    const from = { remote: 'origin', branch: 'dev', into: 'main' };
-    assert.deepEqual(describeAction({ type: 'pull', ...from, rebase: false, stash: true }), { title: 'Pull', subtitle: 'origin/dev → main' });
-    assert.deepEqual(describeAction({ type: 'pull', ...from, rebase: true, stash: false }), { title: 'Pull (rebase)', subtitle: 'origin/dev → main' });
+    assert.deepEqual(describeAction({ type: 'pull' }), { title: 'Pull', subtitle: undefined });
+    assert.deepEqual(describeAction({ type: 'pull', ref: 'origin/dev' }), { title: 'Pull', subtitle: 'origin/dev' });
   });
 
   test('titles follow Fork, the subtitle names what it is about', () => {

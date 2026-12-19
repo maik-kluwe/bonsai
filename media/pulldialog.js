@@ -1,14 +1,16 @@
 // The pull dialog as in Fork: a remote and one of its branches, where to, "Rebase instead of merge" and "Stash and reapply
-// local changes". Unlike Fork's, it knows what the host found out after fetching and says what the boxes will do. It never
-// ticks a box on its own: it starts with what the user ticked the last time. Another remote or branch is fetched and
-// looked at anew by the host; until its answer is in, Pull waits. Runs in the webview (window.BonsaiPullDialog) and in the tests.
+// local changes". Unlike Fork's, it knows what the host found out locally (the remote branches as the last fetch left them,
+// nothing is fetched to open it) and says what the boxes will do. It never ticks a box on its own: it starts with what the
+// user ticked the last time. It is the question of the host (`ask`, kind `pull`) and answers it: with the pull, or with
+// another remote or branch, which the host looks at anew and asks again; until that is in, Pull waits. A window that closes
+// without that answers with nothing, which cancels it. Runs in the webview (window.BonsaiPullDialog) and in the tests.
 (function (root) {
   /**
-   * What the host sends once it has fetched.
+   * What the host asks with.
    * @typedef {{
    *   into: string, remotes: { name: string, branches: string[] }[], remote: string, branch?: string, gone?: string,
    *   behind?: number, changes?: number, overwritten?: string[], reapplyConflicts?: string[],
-   *   rebase: boolean, last?: { rebase: boolean, stash: boolean },
+   *   rebase: boolean, last?: { rebase: boolean, stash: boolean }, failed?: true,
    * }} PullInfo
    *   remotes are the remotes with the names of their branches (without the remote's name: the host splits them, since a
    *   remote may be called up/stream); remote and branch are the choice the answer is about, branch absent when there is
@@ -16,7 +18,8 @@
    *   behind, changes, overwritten and reapplyConflicts are what the pull would meet, present when a branch is chosen:
    *   changes counts files with tracked local changes; overwritten are those that the incoming commits touch, too;
    *   reapplyConflicts are the files where the changes would conflict once stashed and reapplied (absent: not known);
-   *   rebase is what the Git settings say, last what the user ticked the last time (absent: never)
+   *   rebase is what the Git settings say, last what the user ticked the last time (absent: never); failed says that
+   *   the remote and branch chosen could not be read
    */
 
   /**
@@ -43,9 +46,11 @@
     let remote = '';
     /** The chosen branch on `remote`; empty: none. */
     let branch = '';
-    /** The host has not answered the last choice yet. */
+    /** The id of the question the open dialog answers. */
+    let id = 0;
+    /** The host has not asked again since the last choice was sent. */
     let loading = false;
-    /** Fetching or reading the last choice failed: there is nothing to pull until another one is made. */
+    /** Reading the last choice failed: there is nothing to pull until another one is made. */
     let failed = false;
     let rebase = false;
     let stash = false;
@@ -56,24 +61,31 @@
       get choice() { return { remote, branch }; },
       get canPull() { return info !== null && !loading && !failed && branch !== '' && info.behind !== undefined; },
 
-      open(/** @type {PullInfo} */ pullInfo) {
+      open(/** @type {number} */ questionId, /** @type {PullInfo} */ pullInfo) {
+        id = questionId;
         info = pullInfo;
         remote = pullInfo.remote;
         branch = pullInfo.branch ?? '';
-        loading = failed = false;
+        loading = false;
+        failed = !!pullInfo.failed;
         rebase = pullInfo.last?.rebase ?? pullInfo.rebase;
         stash = pullInfo.last?.stash ?? false;
       },
 
-      close() { info = null; },
+      /** Closes the dialog; while the question is open it is cancelled. */
+      close() {
+        if (info) post({ type: 'answer', id });
+        info = null;
+      },
 
       setOption(/** @type {'rebase' | 'stash'} */ name, /** @type {boolean} */ on) {
         if (name === 'rebase') rebase = on; else stash = on;
       },
 
       /**
-       * The user picked another remote or branch: the host fetches and looks again. Another remote keeps a branch only
-       * when it has one of the name of the branch pulled into.
+       * The user picked another remote or branch: the host looks again. Another remote keeps a branch only when it has
+       * one of the name of the branch pulled into. While the host is still reading the one before, the choice waits for
+       * its question: there is none to answer until then.
        */
       choose(/** @type {'remote' | 'branch'} */ field, /** @type {string} */ value) {
         if (!info) return;
@@ -84,23 +96,31 @@
         } else {
           branch = value;
         }
-        loading = true;
         failed = false;
-        post({ type: 'pullPrepare', source: branch ? { remote, branch } : { remote } });
+        if (!loading) this.sendChoice();
+        loading = true;
+      },
+
+      /** Answers the open question with the remote and branch as they stand. */
+      sendChoice() {
+        post({ type: 'answer', id, value: { choose: branch ? { remote, branch } : { remote } } });
       },
 
       /**
-       * The host's answer to a choice (`update`), or that it failed. Only the answer to the choice on screen counts, and
-       * only while it is awaited. True when the dialog changed.
-       * @param {{ info?: PullInfo, failed?: { remote: string, branch?: string } }} m
+       * The host asks again (`update`), having read the choice. True when the dialog changed. Without an open dialog
+       * the question is answered with nothing, so that the host stops waiting for it. If the user has chosen something else
+       * meanwhile, this is the question to answer with that, and the dialog goes on waiting.
+       * @param {number} questionId
+       * @param {PullInfo} next
        */
-      receive(m) {
-        const about = m.failed ?? m.info;
-        if (!info || !loading || !about || about.remote !== remote || (about.branch ?? '') !== branch) return false;
+      receive(questionId, next) {
+        if (!info) { post({ type: 'answer', id: questionId }); return false; }
+        id = questionId;
+        if (next.remote !== remote || (next.branch ?? '') !== branch) { this.sendChoice(); return false; }
         loading = false;
-        if (m.failed) failed = true;
+        failed = !!next.failed;
         // The branch pulled into stays the one the dialog was opened for: Pull refuses when another is checked out by then
-        else if (m.info) info = { ...m.info, into: info.into };
+        info = { ...next, into: info.into };
         return true;
       },
 
@@ -122,13 +142,13 @@
       },
 
       /**
-       * Sends the pull with where from and where to, and the boxes as they are, which the host keeps for next time;
-       * false when there is nothing to pull yet.
+       * Answers with the pull: where from, and the boxes as they are, which the host keeps for next time; false when there
+       * is nothing to pull yet. The host fetches the remote first.
        */
       pull() {
         if (!info || !this.canPull) return false;
-        post({ type: 'pull', remote, branch, into: info.into, rebase, stash });
-        this.close();
+        post({ type: 'answer', id, value: { pull: { remote, branch, rebase, stash } } });
+        info = null;
         return true;
       },
 

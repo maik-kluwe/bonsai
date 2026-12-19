@@ -1,5 +1,7 @@
 import { readFileSync } from 'fs';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
+import { Script } from 'vm';
 import { JSDOM } from 'jsdom';
 import { pageHtml } from '../views/pageHtml';
 import { rebasePageHtml } from '../views/rebaseDialog';
@@ -59,7 +61,9 @@ export class WebviewPage {
       scrollHeight: { get: () => parseFloat(this.document.getElementById('spacer')!.style.height) || 0 },
     });
     for (const file of kind === 'main' ? MAIN_SCRIPTS : kind === 'refs' ? REFS_SCRIPTS : kind === 'details' ? DETAILS_SCRIPTS : REBASE_SCRIPTS) {
-      this.dom.window.eval(readFileSync(path.join(MEDIA, file), 'utf8'));
+      // Run with the file's URL as its name, so `make coverage` can attribute the executed lines to media/<file>
+      const full = path.join(MEDIA, file);
+      new Script(readFileSync(full, 'utf8'), { filename: pathToFileURL(full).href }).runInContext(this.dom.getInternalVMContext());
     }
   }
 
@@ -149,7 +153,7 @@ export class WebviewPage {
   /** The messages of one type that the view posted, without the stamp of the repository on screen (`root`; `sent` keeps it). */
   sentOf<T extends ToHost['type']>(type: T): Extract<ToHost, { type: T }>[] {
     return this.sent.filter((m): m is Extract<ToHost, { type: T }> => m.type === type)
-      .map(m => { if (m.type === 'selectRepo') return m; const { root: _stamp, ...rest } = m; return rest as typeof m; });
+      .map(m => { if (m.type === 'selectRepo' || m.type === 'closeRepo') return m; const { root: _stamp, ...rest } = m; return rest as typeof m; });
   }
 
   /** What a user would read: the visible text of an element, spaces folded. */

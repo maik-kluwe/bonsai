@@ -70,9 +70,7 @@ export function describeAction(m: ToHost): { title: string; subtitle?: string } 
   switch (m.type) {
     case 'action': return { title: { stash: 'Stash', snapshot: 'Snapshot', branch: 'Create branch' }[m.action] };
     case 'fetch': return { title: 'Fetch', subtitle: m.remote };
-    // The first half of a pull: it fetches, then waits for the dialog
-    case 'pullPrepare': return { title: 'Fetch' };
-    case 'pull': return { title: m.rebase ? 'Pull (rebase)' : 'Pull', subtitle: `${m.remote}/${m.branch} → ${m.into}` };
+    case 'pull': return { title: 'Pull', subtitle: m.ref };
     case 'push': return { title: m.force ? 'Force push' : 'Push', subtitle: `${m.branch} → ${m.remote}/${m.remoteBranch}` };
     case 'hunk': return { title: `${cap(m.action)} hunk`, subtitle: m.path };
     case 'lines': return { title: `${cap(m.action)} lines`, subtitle: m.path };

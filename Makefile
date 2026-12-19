@@ -1,4 +1,4 @@
-.PHONY: test test-file mutate build screenshots recordings
+.PHONY: test test-file coverage mutate build screenshots recordings
 
 # Compile and run all tests (2 to 3 minutes on Windows)
 test:
@@ -9,6 +9,10 @@ test-file:
 	@test -n "$(FILE)" || { echo "usage: make test-file FILE=<name>  (src/test/<name>.test.ts)"; exit 2; }
 	npx tsc -p .
 	node --test out/test/$(FILE).test.js
+
+# Line coverage per file for src/ and media/ (the web page scripts, measured inside jsdom); runs all tests, or some: make coverage TESTS="out/test/pull.test.js"
+coverage:
+	node scripts/coverage.mjs $(TESTS)
 
 # Check that tests notice a bug: make mutate FILE=src/git/diff.ts FROM='old text' TO='new text' TESTS="diff pull"
 # Replaces the text, runs the named tests, reports KILLED or SURVIVED and restores the file (it must be clean in Git)

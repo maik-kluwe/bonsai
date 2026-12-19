@@ -247,12 +247,15 @@
       case 'diff': { const update = local.receive(m, selection.target()); if (update && !update.unchanged) renderDiff(m, update.sameFile); break; }
       case 'recheck': local.load(selection.target()); break;
       case 'pushResult': showPushResult(m.output); break;
-      case 'pullInfo': if (!m.update) openPullDlg(m.info); else if (pullDialog.receive(m)) showPullDlg(); break;
       case 'conflicts': openConflictDlg(m); break;
       case 'ask':
         // One question is open at a time: the host has given up the one that is still on screen, so its window goes
-        if (m.question.kind === 'checkout') { askWin.close(); openCoDlg(m.id, m.question.info); }
-        else { coWin.close(); openAskDlg(m.id, m.question); }
+        // (a reading of another remote or branch in the open pull dialog is the same question, asked again)
+        if (m.question.kind === 'pull') {
+          askWin.close(); coWin.close();
+          onPullAsk(m.id, m.question);
+        } else if (m.question.kind === 'checkout') { askWin.close(); pullWin.close(); openCoDlg(m.id, m.question.info); }
+        else { coWin.close(); pullWin.close(); openAskDlg(m.id, m.question); }
         break;
       case 'branchCreated': newBranch = m.name; showNewBranch(); break;
       case 'reveal': if (dataSeen) reveal(m.target); else revealWaiting = m.target; break;
@@ -301,7 +304,7 @@
       const { action } = /** @type {HTMLElement} */ (b).dataset;
       if (action === 'push') openPushDlg();
       else if (action === 'fetch') openFetchDlg();
-      else if (action === 'pull') vscode.postMessage({ type: 'pullPrepare' });
+      else if (action === 'pull') vscode.postMessage({ type: 'pull' });
       else vscode.postMessage({ type: 'action', action });
     }));
   // Stash dropdown: apply recent stashes, save snapshot
@@ -1250,11 +1253,17 @@
   function showPullDlg(focus = pullField(document.activeElement)) {
     pullWin.show(pullDialog.html(), focus);
   }
-  /** The host has fetched and looked at the local changes: the dialog opens with what it found. */
-  function openPullDlg(/** @type {any} */ info) {
-    pullDialog.open(info);
-    // Without a branch Pull is off: the list of branches is where to go on
-    showPullDlg(pullDialog.canPull ? '[data-pullact="pull"]' : '#pullbranch');
+  /**
+   * The host asks the question of the pull dialog: it has looked at the local changes, with what the last fetch left (it
+   * fetches nothing for this). The first time the dialog opens; after that it is the host's reading of the choice just made.
+   * One that no open dialog waits for (closed meanwhile, or the page loaded anew) is answered with nothing, so the host stops.
+   */
+  function onPullAsk(/** @type {number} */ id, /** @type {{ info: any, update?: true }} */ question) {
+    if (!question.update) {
+      pullDialog.open(id, question.info);
+      // Without a branch Pull is off: the list of branches is where to go on
+      showPullDlg(pullDialog.canPull ? '[data-pullact="pull"]' : '#pullbranch');
+    } else if (pullDialog.receive(id, question.info)) showPullDlg();
   }
   pullDlg.addEventListener('change', e => {
     const el = /** @type {HTMLInputElement} */ (e.target);

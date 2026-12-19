@@ -16,6 +16,7 @@ interface Menus {
   diffLine(c: { path: string; line: number; staged: boolean }): Item[];
   stashDropdown(c: { stashes: { name: string; label: string; index: number }[] }): Item[];
   recentMessages(c: { messages: { subject: string; message: string }[] }): Item[];
+  repos(c: { repos: { root: string; name: string }[]; selected?: string }): (Item & { checked?: boolean; close?: { type: string; root?: string }; title?: string })[];
 }
 const { createMenus, checkoutTargets }: {
   createMenus(t: (k: string, ...a: unknown[]) => string): Menus;
@@ -56,7 +57,7 @@ describe('ref menu', () => {
     assert.deepEqual(msgs(local)[3], { type: 'merge', ref: 'feature' });
     assert.deepEqual(msgs(local)[4], { type: 'rebase', ref: 'feature' });
     const remote = m.ref({ kind: 'remote', name: 'origin/feat/x', hash: 'h', currentBranch: 'main' });
-    assert.deepEqual(msgs(remote)[3], { type: 'pullPrepare', ref: 'origin/feat/x' }, '"Pull into" opens the pull dialog with that branch');
+    assert.deepEqual(msgs(remote)[3], { type: 'pull', ref: 'origin/feat/x' }, '"Pull into" opens the pull dialog with that branch');
     assert.deepEqual(msgs(remote)[4], { type: 'merge', ref: 'origin/feat/x' });
   });
 
@@ -70,8 +71,8 @@ describe('ref menu', () => {
     assert.deepEqual(sync({ behind: 2, gone: true }), [], 'upstream deleted');
     assert.deepEqual(sync({ behind: 2, upstream: undefined }), [], 'no upstream');
     assert.deepEqual(sync({ name: 'main', behind: 2 }), ['pullEntry:origin/dev']);
-    const pull = msgs(ref({ name: 'main', behind: 2 })).find(x => x && x.type === 'pullPrepare');
-    assert.ok(pull, 'its entry opens the pull dialog, after fetching, like the toolbar button');
+    const pull = msgs(ref({ name: 'main', behind: 2 })).find(x => x && x.type === 'pull');
+    assert.ok(pull, 'its entry opens the pull dialog, like the toolbar button');
     assert.deepEqual(sync({ name: 'main', gone: true }), []);
   });
 
@@ -322,9 +323,23 @@ describe('contract with src/window/protocol.ts and main.js', () => {
     ];
     const types = new Set(all.flatMap(msgs).map(x => x.type));
     // So that the examples above stay complete: each of these comes from at least one of them
-    for (const type of ['checkout', 'createBranchAt', 'createTagAt', 'pullPrepare', 'fastForward', 'pushTag', 'merge', 'rebase', 'interactiveRebaseOnto',
+    for (const type of ['checkout', 'createBranchAt', 'createTagAt', 'pull', 'fastForward', 'pushTag', 'merge', 'rebase', 'interactiveRebaseOnto',
       'setTracking', 'renameBranch', 'deleteBranch', 'deleteRemoteBranch', 'deleteTag', 'copy', 'stashAction']) assert.ok(types.has(type), `${type} not exercised`);
     for (const type of types) assert.ok(REFS_TO_HOST_TYPES.includes(type as never), `${type} is not in REFS_TO_HOST_TYPES`);
+  });
+
+  test('the menu of the repositories: each one selects and closes itself, the one shown is checked, the last entry adds one; a list of the refs may send all of it', () => {
+    const repos = [{ root: '/w/a', name: 'a' }, { root: '/w/b', name: 'b' }];
+    const items = m.repos({ repos, selected: '/w/b' });
+    assert.deepEqual(labels(items), ['a', 'b', '-', 'addRepoEntry']);
+    assert.deepEqual(items.slice(0, 2).map(i => i && 'checked' in i && i.checked), [false, true]);
+    assert.deepEqual(items.slice(0, 2).map(i => i && 'msg' in i && i.msg), [{ type: 'selectRepo', root: '/w/a' }, { type: 'selectRepo', root: '/w/b' }]);
+    assert.deepEqual(items.slice(0, 2).map(i => i && 'close' in i && i.close), [{ type: 'closeRepo', root: '/w/a' }, { type: 'closeRepo', root: '/w/b' }]);
+    assert.deepEqual(items.slice(0, 2).map(i => i && 'title' in i && i.title), ['/w/a', '/w/b'], 'the path is the tooltip');
+    assert.deepEqual(items.at(-1), { label: 'addRepoEntry', msg: { type: 'addRepo' } });
+    for (const type of ['selectRepo', 'closeRepo', 'addRepo']) assert.ok(REFS_TO_HOST_TYPES.includes(type as never), `${type} is not in REFS_TO_HOST_TYPES`);
+    assert.deepEqual(labels(m.repos({ repos: [] })), ['addRepoEntry'], 'nothing open: only the way to add, without a separator');
+    assert.equal(m.repos({ repos, selected: '/elsewhere' }).filter(i => i && 'checked' in i && i.checked).length, 0, 'none checked when none is shown');
   });
 
   test('every webview action a menu produces is implemented in main.js', () => {

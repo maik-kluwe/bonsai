@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { t } from '../shared/i18n';
-import type { CheckoutInfo, CheckoutMode } from './protocol';
+import type { CheckoutInfo, CheckoutMode, PullAnswer, PullInfo } from './protocol';
 
 /** An entry of a pick list; the same shape VS Code's QuickPick takes. */
 export interface PickItem {
@@ -23,6 +23,14 @@ export interface PickOptions {
 /** The checkout dialog: what is to become of the local changes; undefined if cancelled. Only Bonsai's own window shows it. */
 export interface CheckoutUi {
   checkout(info: CheckoutInfo): Promise<CheckoutMode | undefined>;
+}
+
+/**
+ * The pull dialog: what is known of the pull, and what the user decided (the pull, or another remote or branch; undefined if
+ * cancelled). `update` says that it is the answer to a choice made in the open dialog. Only Bonsai's own window shows it.
+ */
+export interface PullUi {
+  pull(info: PullInfo, update?: boolean): Promise<PullAnswer | undefined>;
 }
 
 /**

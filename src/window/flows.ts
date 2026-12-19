@@ -9,7 +9,7 @@ import { repoRelative } from '../shared/paths';
 import { stashLabel } from '../git/changes';
 import { t } from '../shared/i18n';
 import type { Strings } from '../shared/i18n';
-import type { CheckoutUi, Ui } from './ui';
+import type { CheckoutUi, PullUi, Ui } from './ui';
 
 /**
  * What the user does to a repository, from the first question to the result: dry run, dialog, Git, follow-up. The
@@ -17,7 +17,7 @@ import type { CheckoutUi, Ui } from './ui';
  * through `GitService`, so tests run them against a real temporary repository with scripted answers.
  */
 export interface FlowCtx {
-  ui: Ui & CheckoutUi;
+  ui: Ui & CheckoutUi & PullUi;
   svc: GitService;
   repo: Repository;
   /** Wraps a call into the Git extension API, whose command line we do not see (the activity log notes it). */
@@ -415,78 +415,30 @@ export async function runAction(c: FlowCtx, action: 'stash' | 'snapshot'): Promi
   }
 }
 
-/**
- * When each remote of each repository was fetched last, so that two pulls in quick succession do not wait for the
- * network twice. Kept in memory only: a new session starts with a fetch.
- */
-export const freshness = {
-  /** How long a fetch counts as fresh. */
-  windowMs: 20_000,
-  now: () => Date.now(),
-  at: new Map<string, number>(),
-  key: (c: FlowCtx, remote: string) => `${c.repo.rootUri.fsPath}\n${remote}`,
-  /** Notes a fetch of `remote`, or of all remotes. */
-  mark(c: FlowCtx, remote?: string) {
-    for (const r of remote ? [remote] : c.repo.state.remotes.map(x => x.name)) freshness.at.set(freshness.key(c, r), freshness.now());
-  },
-  isFresh(c: FlowCtx, remote: string) {
-    const last = freshness.at.get(freshness.key(c, remote));
-    return last !== undefined && freshness.now() - last < freshness.windowMs;
-  },
-};
-
-/** The fetches of the pull that are running, by `freshness.key`. */
-const fetching = new Map<string, Promise<void>>();
-
-/**
- * The pull's fetch, one per remote at a time: a choice made in the dialog while it runs waits for the same one, as two
- * fetches of a remote at once can trip over each other's ref locks.
- */
-function fetchForPull(c: FlowCtx, remote: string): Promise<void> {
-  const key = freshness.key(c, remote);
-  let run = fetching.get(key);
-  if (!run) {
-    run = (async () => {
-      try {
-        await c.progress('Fetch', () => c.api(c.repo.fetch({ remote, prune: true })));
-        freshness.mark(c, remote);
-      } finally {
-        fetching.delete(key);
-      }
-    })();
-    fetching.set(key, run);
-  }
-  return run;
-}
-
 /** Fetches from one remote, or from all; what is gone on the server is removed here, too. */
 export async function runFetch(c: FlowCtx, remote?: string): Promise<void> {
   await c.progress('Fetch', () => c.api(c.repo.fetch(remote ? { remote, prune: true } : { all: true, prune: true })));
-  freshness.mark(c, remote);
 }
 
 /**
- * The first half of a pull: fetches the remote (and prunes, as Fork does) and looks at what the local changes would
- * meet, so that the dialog can say what the boxes will do before Git has refused anything. It starts with what the
- * user ticked the last time; the dialog never ticks a box on its own.
+ * What the pull dialog shows, from what the repository knows: the remote-tracking branches as the last fetch left them, no
+ * network. It looks at what the local changes would meet, so that the dialog can say what the boxes will do before Git has
+ * refused anything, and starts with what the user ticked the last time; the dialog never ticks a box on its own.
  * Where from: the choice of the open dialog (`source`), the remote branch of "Pull into" (`ref`), else the upstream.
- * Without an upstream, or with one deleted on the server, no branch is chosen, on origin or else the first remote
- * (the upstream's when it was deleted). Undefined after telling the user when there is nothing to pull into or from.
+ * Without an upstream, or with one that is gone (as far as the last fetch knows), no branch is chosen, on origin or else the
+ * first remote (the upstream's when it was deleted). Undefined after telling the user when there is nothing to pull into or from.
  */
-export async function runPullPrepare(c: FlowCtx, o: { ref?: string; source?: PullSource } = {}): Promise<PullInfo | undefined> {
+async function readPull(c: FlowCtx, o: { ref?: string; source?: PullSource } = {}): Promise<PullInfo | undefined> {
   const into = c.repo.state.HEAD?.name;
   if (!into) { c.ui.error(t('errPullDetached')); return undefined; }
   const remotes = c.repo.state.remotes.map(r => r.name);
   if (!remotes.length) { c.ui.error(t('errNoRemotes')); return undefined; }
-  const upstream = (await c.svc.refs()).find(r => r.kind === 'head' && r.name === into)?.upstream;
+  const refs = await c.svc.refs();
+  const upstream = refs.find(r => r.kind === 'head' && r.name === into)?.upstream;
   const tracked = upstream ? splitRemoteBranch(remotes, upstream) : undefined;
   const chosen = o.source ?? (o.ref !== undefined ? splitRemoteBranch(remotes, o.ref) : tracked);
   const remote = chosen?.remote ?? (remotes.includes('origin') ? 'origin' : remotes[0]);
   if (!remotes.includes(remote) || (o.ref !== undefined && !chosen)) { c.ui.error(t('errPullSourceGone', o.ref ?? remote)); return undefined; }
-  // A fetch a few seconds ago is as good as a new one (the Fetch button always asks the server)
-  if (!freshness.isFresh(c, remote)) await fetchForPull(c, remote);
-  // The prune may just have removed the chosen branch, or the one the upstream setting points to
-  const refs = await c.svc.refs();
   const exists = (s: PullSource) => refs.some(r => r.kind === 'remote' && r.name === `${s.remote}/${s.branch}`);
   const gone = !o.source && o.ref === undefined && tracked && !exists(tracked) ? upstream : undefined;
   const branch = gone ? undefined : chosen?.branch;
@@ -504,14 +456,58 @@ export async function runPullPrepare(c: FlowCtx, o: { ref?: string; source?: Pul
   };
 }
 
+/** The dialog's next question after the user chose another remote or branch: read anew, or marked as unreadable (the user was told). */
+async function readChoice(c: FlowCtx, shown: PullInfo, source: PullSource): Promise<PullInfo> {
+  try {
+    const next = await readPull(c, { source });
+    // The branch pulled into stays the one the dialog was opened for: the pull refuses when another is checked out by then
+    if (next) return { ...next, into: shown.into };
+  } catch (e) {
+    c.ui.error(String((e as Error).message ?? e));
+  }
+  return {
+    into: shown.into, remotes: shown.remotes, rebase: shown.rebase, ...(shown.last && { last: shown.last }),
+    remote: source.remote, ...(source.branch !== undefined && { branch: source.branch }), failed: true,
+  };
+}
+
 /**
- * The second half: takes what the first one fetched into the branch, if that is still the one checked out. Pulling
- * from another branch than the upstream leaves the tracking alone. Conflicts are shown as after a merge or a rebase.
+ * A pull, start to finish: ask, fetch, take in. The dialog opens at once with what is known here (nothing is fetched
+ * for it, not even when another remote or branch is chosen in it: that is read from the refs again and asked anew); the
+ * numbers are those of the last fetch. The fetch comes with the pull itself. The question is cancelled by whatever ends it
+ * without an answer (a switch of the repository, a page that loads anew, Cancel), and then nothing happens.
  */
-export async function runPull(c: FlowCtx, o: { remote: string; branch: string; into: string; rebase: boolean; stash: boolean }): Promise<void> {
-  const current = await c.svc.currentBranch();
-  if (current !== o.into) { c.ui.error(t('errPullOtherBranch', o.into, current ?? 'HEAD')); return; }
+export async function runPull(c: FlowCtx, o: { ref?: string } = {}): Promise<void> {
+  let info = await readPull(c, o);
+  if (!info) return;
+  let update = false;
+  for (;;) {
+    const answer = await c.ui.pull(info, update);
+    if (!answer) return;
+    if ('pull' in answer) return applyPull(c, info.into, answer.pull);
+    info = await readChoice(c, info, answer.choose);
+    update = true;
+  }
+}
+
+/**
+ * Fetches the remote (and prunes, as Fork does), then takes the branch into `into`, if that is still the one checked out.
+ * Pulling from another branch than the upstream leaves the tracking alone. Conflicts are shown as after a merge or a rebase.
+ */
+async function applyPull(c: FlowCtx, into: string, o: { remote: string; branch: string; rebase: boolean; stash: boolean }): Promise<void> {
   const source = `${o.remote}/${o.branch}`;
+  // The dialog is not trusted: only a remote of this repository is fetched
+  if (!c.repo.state.remotes.some(r => r.name === o.remote)) { c.ui.error(t('errPullSourceGone', source)); return; }
+  const otherBranch = async () => {
+    const current = await c.svc.currentBranch();
+    if (current === into) return false;
+    c.ui.error(t('errPullOtherBranch', into, current ?? 'HEAD'));
+    return true;
+  };
+  if (await otherBranch()) return;
+  await runFetch(c, o.remote);
+  // The fetch took time: the branch may have been switched meanwhile, and the prune may have removed the branch
+  if (await otherBranch()) return;
   if (!(await c.svc.refs()).some(r => r.kind === 'remote' && r.name === source)) { c.ui.error(t('errPullSourceGone', source)); return; }
   await c.memory.set(PULL_CHOICE_KEY, { rebase: o.rebase, stash: o.stash });
   const outcome = await c.progress('Pull', () => c.svc.integrate(source, { rebase: o.rebase, autostash: o.stash }));

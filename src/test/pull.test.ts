@@ -8,8 +8,9 @@ import { FlowHarness } from './flowHarness';
 import { lines } from './helpers';
 import { handleRepoMessage } from '../window/messages';
 import type { FetchOptions } from '../git/git';
-import type { PullInfo } from '../window/protocol';
-import { PULL_CHOICE_KEY, freshness } from '../window/flows';
+import { PULL_CHOICE_KEY, runPull } from '../window/flows';
+import { Prompts } from '../window/prompts';
+import { sanitizePullAnswer, type ToWebview } from '../window/protocol';
 
 /**
  * A work repository with a server (a bare repository) and a second clone that plays the colleague who pushes. The
@@ -252,121 +253,215 @@ describe('taking the upstream in', () => {
   });
 });
 
-describe('the pull in two steps', () => {
+describe('the pull as one flow', () => {
   let s: Setup;
-  const prepare = () => handleRepoMessage({ type: 'pullPrepare' }, s.h.ctx);
-  const info = () => s.h.posted.filter(m => m.type === 'pullInfo').map(m => (m as { info: PullInfo }).info);
+  const ui = () => s.h.ui;
+  const pull = (ref?: string) => runPull(s.h.ctx, { ref });
+  /** What the dialog shows when it opens, and no more: the user leaves it again. */
+  const look = async (ref?: string) => {
+    const keep = ui().pullAnswer;
+    ui().pullAnswer = () => undefined;
+    try { await pull(ref); } finally { ui().pullAnswer = keep; }
+  };
+  const head = () => s.h.t.git('rev-parse', 'HEAD').trim();
+  const asking = (r: { remote: string; branch?: string }) => ({ pull: { remote: r.remote, branch: r.branch ?? '', rebase: false, stash: false } });
   beforeEach(() => { s = new Setup(); });
   afterEach(() => s.dispose());
 
-  test('step one fetches the upstream with prune and shows the dialog what it will meet', async () => {
+  test('opening the dialog fetches nothing: it shows what the last fetch left, and the server\'s news is not in it', async () => {
     s.upstream('a.txt', 1, 'UP');
     s.local('a.txt', 1, 'LOCAL');
-    await prepare();
-    assert.deepEqual(s.fetched, [{ remote: 'origin', prune: true }]);
-    assert.deepEqual(info(), [{
+    const before = head();
+    await look();
+    assert.deepEqual(s.fetched, [], 'no fetch');
+    assert.deepEqual(ui().pullInfos, [{
+      remotes: [{ name: 'origin', branches: ['main'] }], remote: 'origin', branch: 'main', into: 'main', rebase: false,
+      behind: 0, changes: 1, overwritten: [],
+    }]);
+    assert.deepEqual(ui().pullUpdates, [false]);
+    assert.equal(head(), before);
+    assert.deepEqual(s.h.t.status(), [' M a.txt'], 'and the working tree is untouched');
+  });
+
+  test('what the user fetched himself is what the dialog shows, with what it will meet', async () => {
+    s.upstream('a.txt', 1, 'UP');
+    s.local('a.txt', 1, 'LOCAL');
+    s.fetch();
+    await look();
+    assert.deepEqual(s.fetched, []);
+    assert.deepEqual(ui().pullInfos, [{
       remotes: [{ name: 'origin', branches: ['main'] }], remote: 'origin', branch: 'main', into: 'main', rebase: false,
       behind: 1, changes: 1, overwritten: ['a.txt'], reapplyConflicts: ['a.txt'],
     }]);
-    assert.deepEqual(s.h.t.status(), [' M a.txt'], 'and has not touched the working tree');
+    assert.deepEqual(s.h.t.status(), [' M a.txt'], 'looking changed nothing');
   });
 
-  test('branches that are gone on the server are removed by the pull, which a plain pull does not do', async () => {
+  test('Pull itself fetches the remote, once and with prune, and takes in what the dialog did not know of', async () => {
+    s.upstream('a.txt', 20, 'UP');
+    await pull();
+    assert.equal(ui().pullInfos[0].behind, 0, 'the dialog did not know');
+    assert.deepEqual(s.fetched, [{ remote: 'origin', prune: true }]);
+    assert.equal(s.h.t.git('log', '-1', '--format=%s').trim(), 'upstream a.txt');
+    assert.deepEqual(ui().errors, []);
+    assert.equal(s.h.apiCalls, 1, 'the fetch goes through the Git extension, like the Fetch button');
+  });
+
+  test('the fetch of the pull prunes what is gone on the server, which a plain pull does not do', async () => {
     s.h.t.git('push', '-q', 'origin', 'main:refs/heads/old');
     s.fetch();
-    assert.equal(s.h.t.tryGit('rev-parse', '--verify', '-q', 'refs/remotes/origin/old').code, 0);
     s.server('branch', '-D', 'old');
-    await prepare();
+    await look();
+    assert.deepEqual(ui().pullInfos[0].remotes[0].branches.sort(), ['main', 'old'], 'the dialog has not heard of it yet');
+    await pull();
     assert.equal(s.h.t.tryGit('rev-parse', '--verify', '-q', 'refs/remotes/origin/old').code, 1);
   });
 
-  test('a second pull right after the first does not fetch again, but one after the window does; the Fetch button always does', async () => {
-    let now = 1_000_000;
-    freshness.now = () => now;
-    try {
-      await prepare();
-      await prepare();
-      assert.equal(s.fetched.length, 1, 'the second dialog opens without waiting for the network');
-      assert.equal(info().length, 2);
-
-      now += freshness.windowMs - 1;
-      await prepare();
-      assert.equal(s.fetched.length, 1, 'still fresh');
-
-      await handleRepoMessage({ type: 'fetch', remote: 'origin' }, s.h.ctx);
-      assert.equal(s.fetched.length, 2, 'the button asks the server whatever happened before');
-      now += freshness.windowMs - 1;
-      await prepare();
-      assert.equal(s.fetched.length, 2, 'and what it fetched counts as fresh');
-
-      now += 2;
-      await prepare();
-      assert.equal(s.fetched.length, 3, 'after the window the pull fetches again');
-    } finally {
-      freshness.now = () => Date.now();
-    }
+  test('a cancelled dialog does nothing: no fetch, nothing remembered, no message', async () => {
+    s.upstream('a.txt', 20, 'UP');
+    await look();
+    assert.deepEqual(s.fetched, []);
+    assert.equal(s.h.memory.has(PULL_CHOICE_KEY), false);
+    assert.deepEqual(ui().errors, []);
+    assert.equal(s.h.apiCalls, 0);
   });
 
-  test('a choice made while the remote is being fetched waits for that fetch, so two never run at once', async () => {
-    let release = () => {};
-    const slow = new Promise<void>(resolve => { release = resolve; });
-    const fetch = s.h.repo.fetch;
-    s.h.repo.fetch = (async (o?: FetchOptions) => { await slow; await (fetch as (x?: FetchOptions) => Promise<void>)(o); }) as typeof fetch;
-    const both = Promise.all([prepare(), prepare()]);
-    await new Promise(resolve => setTimeout(resolve, 200));
-    release();
-    await both;
-    assert.equal(s.fetched.length, 1);
-    assert.equal(info().length, 2, 'both get their answer');
+  test('another remote branch chosen in the dialog is read from the refs again and asked anew, without a fetch; the boxes are the dialog\'s', async () => {
+    s.h.t.git('push', '-q', 'origin', 'main:refs/heads/dev');
+    s.fetch();
+    const answers = [{ choose: { remote: 'origin', branch: 'dev' } }, { choose: { remote: 'origin' } }, undefined];
+    ui().pullAnswer = () => answers.shift();
+    await pull();
+    assert.deepEqual(s.fetched, []);
+    assert.deepEqual(ui().pullUpdates, [false, true, true], 'the second and third look are the same dialog, asked again');
+    assert.deepEqual(ui().pullInfos.map(i => [i.remote, i.branch, i.into, i.behind]), [['origin', 'main', 'main', 0], ['origin', 'dev', 'main', 0], ['origin', undefined, 'main', undefined]]);
+    assert.deepEqual(ui().pullInfos[1].remotes[0].branches.sort(), ['dev', 'main']);
+    assert.deepEqual(ui().errors, []);
   });
 
-  test('another repository has its own freshness', async () => {
-    await prepare();
-    const other = new Setup();
-    try {
-      await handleRepoMessage({ type: 'pullPrepare' }, other.h.ctx);
-      assert.equal(other.fetched.length, 1);
-    } finally { other.dispose(); }
+  test('a choice that cannot be read is told to the user and asked again as failed, with the choice kept; the dialog stays usable', async () => {
+    const answers: (object | undefined)[] = [{ choose: { remote: 'origin', branch: 'nope' } }, { choose: { remote: 'ghost' } }, { choose: { remote: 'origin', branch: 'main' } }, undefined];
+    ui().pullAnswer = () => answers.shift() as never;
+    await pull();
+    assert.equal(ui().errors.length, 2, 'once for each');
+    assert.match(ui().errors[0], /origin\/nope/);
+    assert.deepEqual(ui().pullInfos.map(i => [i.remote, i.branch, i.failed, i.behind]), [
+      ['origin', 'main', undefined, 0], ['origin', 'nope', true, undefined], ['ghost', undefined, true, undefined], ['origin', 'main', undefined, 0],
+    ]);
+    assert.deepEqual(ui().pullInfos[1].remotes, ui().pullInfos[0].remotes, 'the lists are still the dialog\'s');
+  });
+
+  test('the dialog stays pulling into the branch it opened for: another one checked out meanwhile gets a message, no fetch, and nothing is touched', async () => {
+    s.upstream('a.txt', 3, 'from the colleague');
+    const before = head();
+    ui().pullAnswer = info => { s.h.t.git('checkout', '-q', '-b', 'other'); return asking(info); };
+    await pull();
+    assert.equal(ui().errors.length, 1);
+    assert.match(ui().errors[0], /main/);
+    assert.deepEqual(s.fetched, []);
+    assert.equal(head(), before);
+    assert.equal(s.h.memory.has(PULL_CHOICE_KEY), false);
+  });
+
+  test('the answer of the dialog is not trusted: a remote this repository does not have is not fetched', async () => {
+    ui().pullAnswer = () => ({ pull: { remote: '--upload-pack=x', branch: 'main', rebase: false, stash: false } });
+    await pull();
+    assert.equal(ui().errors.length, 1);
+    assert.deepEqual(s.fetched, []);
+    assert.equal(s.h.apiCalls, 0);
+  });
+
+  test('a remote branch that is gone on the server by the time of the pull: the fetch prunes it, the pull says so and takes nothing', async () => {
+    s.h.t.git('push', '-q', 'origin', 'main:refs/heads/old');
+    s.fetch();
+    s.server('branch', '-D', 'old');
+    const before = head();
+    ui().pullAnswer = () => asking({ remote: 'origin', branch: 'old' });
+    await pull();
+    assert.deepEqual(ui().errors, [`The remote branch "origin/old" no longer exists.`]);
+    assert.deepEqual(s.fetched, [{ remote: 'origin', prune: true }]);
+    assert.equal(head(), before);
+    assert.equal(s.h.memory.has(PULL_CHOICE_KEY), false, 'nothing was pulled, so nothing is remembered');
+  });
+
+  test('a dialog opened before the fetch warned of nothing: Git refuses the merge with its reason, and the local change is where it was', async () => {
+    s.upstream('a.txt', 20, 'UP');
+    s.local('a.txt', 1, 'LOCAL');
+    await assert.rejects(pull(), /overwritten/);
+    assert.equal(ui().pullInfos[0].behind, 0, 'what the dialog knew');
+    assert.deepEqual(s.fetched, [{ remote: 'origin', prune: true }]);
+    assert.deepEqual(s.h.t.status(), [' M a.txt']);
+    assert.deepEqual(s.stashes(), []);
+  });
+
+  test('with the stash box ticked the pull fetches, merges and gives the local change back; the boxes are remembered', async () => {
+    s.upstream('a.txt', 20, 'UP');
+    s.local('a.txt', 1, 'LOCAL');
+    ui().pullAnswer = () => ({ pull: { remote: 'origin', branch: 'main', rebase: false, stash: true } });
+    await pull();
+    assert.deepEqual(ui().errors, []);
+    assert.equal(s.h.t.git('log', '-1', '--format=%s').trim(), 'upstream a.txt');
+    assert.deepEqual(s.h.t.status(), [' M a.txt']);
+    assert.deepEqual(s.stashes(), []);
+    assert.deepEqual(s.h.memory.get(PULL_CHOICE_KEY), { rebase: false, stash: true });
+    await look();
+    assert.deepEqual(ui().pullInfos.at(-1)!.last, { rebase: false, stash: true }, 'offered again next time');
+  });
+
+  test('a stored value that is not two booleans is ignored', async () => {
+    s.h.memory.set(PULL_CHOICE_KEY, { rebase: 'yes' });
+    await look();
+    assert.equal('last' in ui().pullInfos[0], false);
+  });
+
+  test('the rebase box starts as the Git settings say', async () => {
+    s.h.t.git('config', 'pull.rebase', 'true');
+    await look();
+    assert.equal(ui().pullInfos[0].rebase, true);
+  });
+
+  test('"Pull into" starts the dialog on that branch, from the refs as they are', async () => {
+    s.h.t.git('push', '-q', 'origin', 'main:refs/heads/dev');
+    s.fetch();
+    await look('origin/dev');
+    assert.deepEqual(ui().pullInfos.map(i => [i.remote, i.branch, i.into]), [['origin', 'dev', 'main']]);
+    assert.deepEqual(s.fetched, []);
+    await look('origin/nowhere');
+    assert.equal(ui().errors.length, 1);
+    assert.equal(ui().pullInfos.length, 1, 'no dialog for a branch that is not there');
   });
 
   test('a detached HEAD, or a repository without a remote, gets a message and no dialog', async () => {
     s.h.t.git('checkout', '-q', '--detach');
     await s.h.repo.status();
-    await prepare();
+    await pull();
     s.h.t.git('checkout', '-q', 'main');
     await s.h.repo.status();
     s.h.repo.state.remotes = [];
-    await prepare();
-    assert.equal(s.h.ui.errors.length, 2);
-    assert.match(s.h.ui.errors[0], /No branch is checked out/);
-    assert.match(s.h.ui.errors[1], /no remote/);
-    assert.deepEqual(info(), []);
+    await pull();
+    assert.equal(ui().errors.length, 2);
+    assert.match(ui().errors[0], /No branch is checked out/);
+    assert.match(ui().errors[1], /no remote/);
+    assert.deepEqual(ui().pullInfos, []);
     assert.deepEqual(s.fetched, [], 'nothing was fetched');
   });
 
-  test('an upstream that was deleted on the server is named in the dialog, which starts on its remote with no branch', async () => {
+  test('a branch whose upstream is gone from the refs starts on its remote with no branch and names it; one the server deleted since the last fetch looks as before, and the pull says so', async () => {
     s.h.t.git('push', '-q', '-u', 'origin', 'main:refs/heads/feat');
     s.h.t.git('checkout', '-q', '-b', 'feat', '--track', 'origin/feat');
     s.server('branch', '-D', 'feat');
-    s.h.repo.state.HEAD = { name: 'feat' };
-    await prepare();
-    assert.deepEqual(s.h.ui.errors, []);
-    assert.deepEqual(info().map(i => [i.remote, i.branch, i.gone, i.behind]), [['origin', undefined, 'origin/feat', undefined]]);
-  });
+    await s.h.repo.status();
+    await look();
+    assert.deepEqual(ui().pullInfos.map(i => [i.remote, i.branch, i.gone]), [['origin', 'feat', undefined]], 'the last fetch still has it');
+    ui().pullAnswer = info => asking(info);
+    await pull();
+    assert.match(ui().errors[0], /origin\/feat.*no longer exists/);
 
-});
-
-describe('the pull dialog remembers what was ticked', () => {
-  let s: Setup;
-  const prepare = () => handleRepoMessage({ type: 'pullPrepare' }, s.h.ctx);
-  const infos = () => s.h.posted.filter(m => m.type === 'pullInfo').map(m => (m as { info: PullInfo }).info);
-  beforeEach(() => { s = new Setup(); });
-  afterEach(() => s.dispose());
-
-  test('a stored value that is not two booleans is ignored', async () => {
-    s.h.memory.set(PULL_CHOICE_KEY, { rebase: 'yes' });
-    await prepare();
-    assert.equal('last' in infos()[0], false);
+    s.fetch(); // the user's own fetch prunes it
+    await look();
+    assert.deepEqual(ui().errors.length, 1);
+    assert.deepEqual(ui().pullInfos.at(-1)!, {
+      remotes: [{ name: 'origin', branches: ['main'] }], remote: 'origin', gone: 'origin/feat', into: 'feat', rebase: false,
+    });
   });
 });
 
@@ -382,3 +477,88 @@ describe('fetching', () => {
     assert.equal(s.h.apiCalls, 2, 'through the Git extension, like the old button');
   });
 });
+
+describe('the question of a pull in Prompts', () => {
+  let s: Setup;
+  const prompts = () => {
+    const asked: Extract<ToWebview, { type: 'ask' }>[] = [];
+    return { p: new Prompts(m => asked.push(m as (typeof asked)[number])), asked };
+  };
+  const info = { remotes: [{ name: 'origin', branches: ['main'] }], remote: 'origin', branch: 'main', into: 'main', rebase: false };
+  beforeEach(() => { s = new Setup(); });
+  afterEach(() => s.dispose());
+
+  test('is answered with what the dialog decided; anything that is no such answer, a cancel or a late answer is no answer', async () => {
+    const { p, asked } = prompts();
+    const pullAnswer = { pull: { remote: 'origin', branch: 'main', rebase: true, stash: false } };
+    let q = p.ui.pull(info);
+    assert.deepEqual(asked[0].question, { kind: 'pull', info });
+    p.answer(asked[0].id, pullAnswer);
+    assert.deepEqual(await q, pullAnswer);
+
+    q = p.ui.pull(info, true);
+    assert.deepEqual(asked[1].question, { kind: 'pull', info, update: true });
+    p.answer(asked[1].id, { choose: { remote: 'origin' } });
+    assert.deepEqual(await q, { choose: { remote: 'origin' } });
+
+    for (const wrong of [[0], 'main', { pull: { remote: 'origin', branch: 'main', rebase: 'yes', stash: false } }, { pull: { remote: '', branch: 'main', rebase: true, stash: true } }, { choose: {} }, { other: 1 }]) {
+      q = p.ui.pull(info);
+      p.answer(asked.at(-1)!.id, wrong as never);
+      assert.equal(await q, undefined, JSON.stringify(wrong));
+    }
+    q = p.ui.pull(info); p.answer(asked.at(-1)!.id);
+    assert.equal(await q, undefined, 'cancelled');
+    q = p.ui.pull(info);
+    p.cancel();
+    assert.equal(await q, undefined, 'the repository was switched, or the page loads anew');
+  });
+
+  test('sanitizePullAnswer keeps the known fields only', () => {
+    assert.deepEqual(sanitizePullAnswer({ pull: { remote: 'o', branch: 'b', rebase: false, stash: true, extra: 1 }, more: 2 }), { pull: { remote: 'o', branch: 'b', rebase: false, stash: true } });
+    assert.deepEqual(sanitizePullAnswer({ choose: { remote: 'o', branch: 'b', extra: 1 } }), { choose: { remote: 'o', branch: 'b' } });
+    assert.deepEqual(sanitizePullAnswer({ choose: { remote: 'o', branch: '' } }), { choose: { remote: 'o' } });
+    assert.equal(sanitizePullAnswer(null), undefined);
+    assert.equal(sanitizePullAnswer([1]), undefined);
+  });
+
+  test('the whole conversation: the dialog chooses another branch, the host asks again without fetching, the dialog pulls, and the host fetches', async () => {
+    s.h.t.git('push', '-q', 'origin', 'main:refs/heads/dev');
+    s.fetch();
+    s.upstream('a.txt', 20, 'UP');
+    const { p, asked } = prompts();
+    const ctx = { ...s.h.ctx, ui: Object.assign(s.h.ui, p.ui) };
+    const flow = runPull(ctx);
+    await until(() => asked.length === 1);
+    assert.equal((asked[0].question as { info: { branch: string } }).info.branch, 'main');
+    assert.deepEqual(s.fetched, [], 'the question is there and nothing was fetched');
+    p.answer(asked[0].id, { choose: { remote: 'origin', branch: 'dev' } });
+    await until(() => asked.length === 2);
+    assert.equal((asked[1].question as { update?: boolean }).update, true);
+    assert.equal((asked[1].question as { info: { branch: string } }).info.branch, 'dev');
+    assert.deepEqual(s.fetched, []);
+    p.answer(asked[1].id, { pull: { remote: 'origin', branch: 'main', rebase: false, stash: false } });
+    await flow;
+    assert.deepEqual(s.fetched, [{ remote: 'origin', prune: true }]);
+    assert.equal(s.h.t.git('log', '-1', '--format=%s').trim(), 'upstream a.txt');
+  });
+
+  test('a second pull replaces the first: the first gives up and fetches nothing', async () => {
+    const { p, asked } = prompts();
+    const ctx = { ...s.h.ctx, ui: Object.assign(s.h.ui, p.ui) };
+    const first = runPull(ctx);
+    await until(() => asked.length === 1);
+    const second = runPull(ctx);
+    await until(() => asked.length === 2);
+    await first;
+    p.answer(asked[0].id, { pull: { remote: 'origin', branch: 'main', rebase: false, stash: false } }); // late
+    assert.deepEqual(s.fetched, []);
+    p.answer(asked[1].id);
+    await second;
+    assert.deepEqual(s.fetched, []);
+  });
+});
+
+async function until(done: () => boolean) {
+  for (let i = 0; i < 2000 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.ok(done(), 'in time');
+}

@@ -14,7 +14,7 @@ function setup(over: object = {}) {
   const sent: any[] = [];
   const t = (k: string, ...a: unknown[]) => `${k}${a.length ? `(${a.join(',')})` : ''}`;
   const dialog = createPullDialog({ t, esc, post: (m: any) => sent.push(m) });
-  dialog.open(info(over));
+  dialog.open(1, info(over));
   return { dialog, sent };
 }
 const checked = (html: string, name: string) => new RegExp(`data-pullopt="${name}" checked`).test(html);
@@ -59,7 +59,7 @@ describe('pull dialog', () => {
     assert.equal(dialog.hint(), null);
   });
 
-  test('up to date: say so, whatever else is open', () => {
+  test('nothing new as of the last fetch: say so as that, not as "up to date", whatever else is open', () => {
     const { dialog } = setup({ behind: 0, changes: 1, overwritten: ['a.txt'] });
     assert.deepEqual(dialog.hint(), { kind: 'info', text: 'pullUpToDate' });
   });
@@ -67,6 +67,7 @@ describe('pull dialog', () => {
   test('a closed dialog sends nothing and draws nothing', () => {
     const { dialog, sent } = setup();
     dialog.close();
+    sent.length = 0;
     assert.equal(dialog.pull(), false);
     assert.equal(dialog.html(), '');
     assert.deepEqual(sent, []);
@@ -80,52 +81,73 @@ describe('pull dialog', () => {
 });
 
 describe('where the pull dialog pulls from', () => {
-  const update = (over: object = {}) => ({ type: 'pullInfo', update: true, info: info(over) });
+  /** The host's question again, for the choice that was answered. */
+  const update = (over: object = {}) => info(over);
+  const answer = (value?: object, id = 1) => ({ type: 'answer', id, ...(value && { value }) });
 
-  test('Pull names the remote, the branch and the branch pulled into', () => {
+  test('Pull answers with the remote, the branch and the boxes; the branch pulled into is left to the host', () => {
     const { dialog, sent } = setup();
     assert.equal(dialog.pull(), true);
-    assert.deepEqual(sent, [{ type: 'pull', remote: 'origin', branch: 'main', into: 'main', rebase: false, stash: false }]);
+    assert.deepEqual(sent, [answer({ pull: { remote: 'origin', branch: 'main', rebase: false, stash: false } })]);
+    assert.equal(dialog.isOpen, false);
+    dialog.close();
+    assert.equal(sent.length, 1, 'closing what is answered cancels nothing');
   });
 
-  test('another branch is asked for, Pull waits for its answer, and the boxes stay as they were', () => {
+  test('a dialog that is closed cancels its question, once', () => {
+    const { dialog, sent } = setup();
+    dialog.close();
+    dialog.close();
+    assert.deepEqual(sent, [answer()]);
+  });
+
+  test('another branch is answered, Pull waits for the next question, and the boxes stay as they were', () => {
     const { dialog, sent } = setup({ behind: 0 });
     dialog.setOption('stash', true);
     dialog.choose('branch', 'dev');
-    assert.deepEqual(sent, [{ type: 'pullPrepare', source: { remote: 'origin', branch: 'dev' } }]);
+    assert.deepEqual(sent, [answer({ choose: { remote: 'origin', branch: 'dev' } })]);
     assert.equal(dialog.canPull, false);
     assert.equal(dialog.pull(), false, 'Pull waits');
     assert.match(dialog.html(), /loading/);
-    assert.equal(dialog.receive(update({ branch: 'dev', behind: 3, last: { rebase: true, stash: false } })), true);
+    assert.equal(dialog.receive(2, update({ branch: 'dev', behind: 3, last: { rebase: true, stash: false } })), true);
     assert.equal(dialog.canPull, true);
     assert.match(dialog.html(), /pullBehind\(3\)/);
-    assert.deepEqual(dialog.options, { rebase: false, stash: true }, 'what the user ticked stays, whatever the answer says');
+    assert.deepEqual(dialog.options, { rebase: false, stash: true }, 'what the user ticked stays, whatever the question says');
+    dialog.pull();
+    assert.deepEqual(sent.at(-1), answer({ pull: { remote: 'origin', branch: 'dev', rebase: false, stash: true } }, 2), 'the new question is the one answered');
   });
 
-  test('an answer to an earlier choice, or one that arrives once the dialog is closed, is dropped', () => {
-    const { dialog } = setup();
+  test('a choice made while the host reads the one before waits for its question, and the question about the old one is not shown', () => {
+    const { dialog, sent } = setup();
     dialog.choose('branch', 'dev');
     dialog.choose('branch', 'main');
-    assert.equal(dialog.receive(update({ branch: 'dev', behind: 5 })), false);
+    assert.equal(sent.length, 1, 'no question to answer yet');
+    assert.equal(dialog.receive(2, update({ branch: 'dev', behind: 5 })), false);
+    assert.deepEqual(sent.at(-1), answer({ choose: { remote: 'origin', branch: 'main' } }, 2), 'answered with what is chosen now');
     assert.equal(dialog.canPull, false, 'still waiting for main');
-    assert.equal(dialog.receive(update({ branch: 'main', behind: 1 })), true);
-    assert.equal(dialog.receive(update({ branch: 'main', behind: 9 })), false, 'nothing is awaited any more');
+    assert.equal(dialog.receive(3, update({ branch: 'main', behind: 1 })), true);
     assert.match(dialog.html(), /pullBehindOne/);
+  });
+
+  test('a question for a dialog that is closed is answered with nothing and opens nothing', () => {
+    const { dialog, sent } = setup();
     dialog.choose('branch', 'dev');
     dialog.close();
-    assert.equal(dialog.receive(update({ branch: 'dev' })), false);
+    sent.length = 0;
+    assert.equal(dialog.receive(2, update({ branch: 'dev' })), false);
+    assert.deepEqual(sent, [answer(undefined, 2)]);
     assert.equal(dialog.isOpen, false);
   });
 
-  test('a failed answer ends the waiting, and Pull stays off for that choice until another one is made', () => {
+  test('a choice that could not be read ends the waiting, and Pull stays off for it until another one is made', () => {
     const { dialog } = setup();
     dialog.choose('branch', 'dev');
-    assert.equal(dialog.receive({ update: true, failed: { remote: 'origin', branch: 'main' } }), false, 'about another choice');
-    assert.equal(dialog.receive({ update: true, failed: { remote: 'origin', branch: 'dev' } }), true);
+    assert.equal(dialog.receive(2, update({ branch: 'dev', failed: true, behind: undefined, changes: undefined, overwritten: undefined })), true);
     assert.doesNotMatch(dialog.html(), /loading/);
     assert.equal(dialog.canPull, false);
+    assert.equal(dialog.hint(), null);
     dialog.choose('branch', 'main');
-    dialog.receive(update());
+    dialog.receive(3, update());
     assert.equal(dialog.canPull, true);
   });
 
@@ -133,13 +155,13 @@ describe('where the pull dialog pulls from', () => {
     const { dialog, sent } = setup({ into: 'dev', branch: 'dev' });
     dialog.choose('remote', 'up/stream');
     assert.deepEqual(dialog.choice, { remote: 'up/stream', branch: 'dev' });
-    assert.deepEqual(sent.at(-1), { type: 'pullPrepare', source: { remote: 'up/stream', branch: 'dev' } });
+    assert.deepEqual(sent.at(-1), answer({ choose: { remote: 'up/stream', branch: 'dev' } }));
 
     const other = setup();
     other.dialog.choose('remote', 'up/stream');
     assert.deepEqual(other.dialog.choice, { remote: 'up/stream', branch: '' }, 'up/stream has no main');
-    assert.deepEqual(other.sent.at(-1), { type: 'pullPrepare', source: { remote: 'up/stream' } });
-    other.dialog.receive(update({ remote: 'up/stream', branch: undefined, behind: undefined, changes: undefined, overwritten: undefined }));
+    assert.deepEqual(other.sent.at(-1), answer({ choose: { remote: 'up/stream' } }));
+    other.dialog.receive(2, update({ remote: 'up/stream', branch: undefined, behind: undefined, changes: undefined, overwritten: undefined }));
     assert.equal(other.dialog.canPull, false);
     assert.match(other.dialog.html(), /<option value="" selected>/, 'the list of branches shows that none is chosen');
     assert.match(other.dialog.html(), /up\/stream\/dev/, 'the branches are named with their remote');

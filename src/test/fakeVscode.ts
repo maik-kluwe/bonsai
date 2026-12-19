@@ -20,14 +20,25 @@ export const uri = (p: string) => ({ fsPath: p, path: p, scheme: 'file', toStrin
 export const fakeWindow: {
   panel?: () => unknown; error?: (message: string) => void;
   commands: Map<string, () => unknown>; gitExtension?: unknown;
+  /** The folders the user picks in the open dialog (undefined: cancelled), and the options of each dialog that was shown. */
+  openDialog?: () => { fsPath: string }[] | undefined; openDialogs: unknown[];
+  /** The button the user presses in a modal warning (undefined: dismissed), and the messages that were shown with what they offered. */
+  warning?: (message: string, buttons: string[]) => string | undefined; warnings: { message: string; buttons: string[] }[];
+  /** The commands that were executed, with their arguments. */
+  executed: { command: string; args: unknown[] }[];
+  /** What a command does, by its id (executeCommand otherwise does nothing). */
+  handlers: Map<string, (...args: any[]) => unknown>;
+  /** What was put on the clipboard, the addresses handed to the browser, and the information messages that were shown. */
+  clipboard: string[]; external: string[]; informed: string[];
   /** The providers of webview views, by view id, with the options they were registered with. */
   views: Map<string, { provider: { resolveWebviewView(view: unknown, context: unknown, token: unknown): unknown }; options?: any }>;
   /** The serializers of webview panels, by view type: VS Code hands them the tabs it restores after a reload. */
   serializers: Map<string, { deserializeWebviewPanel(panel: unknown, state: unknown): PromiseLike<void> }>;
-} = { commands: new Map(), views: new Map(), serializers: new Map() };
+} = { commands: new Map(), views: new Map(), serializers: new Map(), openDialogs: [], warnings: [], executed: [], handlers: new Map(), clipboard: [], external: [], informed: [] };
 
 const fakeVscode = {
   Uri: { joinPath: (b: { fsPath: string }, ...p: string[]) => uri(path.join(b.fsPath, ...p)), file: uri, parse: (s: string) => ({ toString: () => s }) },
+  Range: class { constructor(public startLine: number, public startCharacter: number, public endLine = startLine, public endCharacter = startCharacter) {} },
   ViewColumn: { One: 1, Active: -1, Beside: -2 },
   ProgressLocation: { Notification: 15 },
   StatusBarAlignment: { Left: 1 },
@@ -46,17 +57,22 @@ const fakeVscode = {
       return { dispose: () => { if (fakeWindow.serializers.get(viewType) === serializer) fakeWindow.serializers.delete(viewType); } };
     },
     showErrorMessage: async (m: string) => { fakeWindow.error?.(m); return undefined; },
-    showWarningMessage: async () => undefined,
-    showInformationMessage: async () => undefined,
+    showWarningMessage: async (message: string, ...rest: unknown[]) => {
+      const buttons = rest.filter((x): x is string => typeof x === 'string');
+      fakeWindow.warnings.push({ message, buttons });
+      return fakeWindow.warning?.(message, buttons);
+    },
+    showOpenDialog: async (options: unknown) => { fakeWindow.openDialogs.push(options); return fakeWindow.openDialog?.()?.map(f => uri(f.fsPath)); },
+    showInformationMessage: async (m: string) => { fakeWindow.informed.push(m); return undefined; },
     withProgress: (_o: unknown, fn: () => Promise<unknown>) => fn(),
     createOutputChannel: () => ({ clear() {}, show() {}, append() {}, dispose() {} }),
   },
   workspace: { getConfiguration: () => ({ get: (_k: string, d: unknown) => d }), workspaceFolders: undefined },
   commands: {
-    executeCommand: async () => undefined,
+    executeCommand: async (command: string, ...args: unknown[]) => { fakeWindow.executed.push({ command, args }); return fakeWindow.handlers.get(command)?.(...args); },
     registerCommand: (id: string, fn: () => unknown) => { fakeWindow.commands.set(id, fn); return { dispose: () => fakeWindow.commands.delete(id) }; },
   },
-  env: { language: 'en', clipboard: { writeText: async () => {} }, openExternal: async () => true },
+  env: { language: 'en', clipboard: { writeText: async (text: string) => { fakeWindow.clipboard.push(text); } }, openExternal: async (target: { toString(): string }) => { fakeWindow.external.push(target.toString()); return true; } },
 };
 const Module = require('module') as { _load: (req: string, ...rest: unknown[]) => unknown };
 const load = Module._load;
@@ -74,11 +90,14 @@ export function inScm(repo: Repository, selected: boolean): Emitter {
   return e;
 }
 
-/** The Git extension's API over these repositories, with the event of one more repository opening. */
-export function fakeGit(repos: Repository[], opened = new Emitter<unknown>()) {
+/**
+ * The Git extension's API over these repositories, with the events of one more repository opening and one closing.
+ * `openRepository` is what the API does with a folder (the default finds no repository).
+ */
+export function fakeGit(repos: Repository[], opened = new Emitter<unknown>(), closed = new Emitter<unknown>(), openRepository: (folder: { fsPath: string }) => Promise<unknown> = async () => null) {
   return {
     repositories: repos, git: { path: 'git' }, toGitUri: (u: unknown) => u,
-    onDidOpenRepository: opened.event, onDidCloseRepository: new Emitter().event,
+    onDidOpenRepository: opened.event, onDidCloseRepository: closed.event, openRepository,
   } as any;
 }
 
