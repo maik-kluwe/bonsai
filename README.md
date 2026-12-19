@@ -1,8 +1,16 @@
 # Bonsai
 
-A full Git client in a VS Code tab. See your whole history as a graph, stage single lines, resolve conflicts side by side and rebase interactively, without leaving the editor or typing a Git command.
+A Git client in a VS Code tab: commit graph, line-by-line staging, side-by-side conflict resolution and interactive rebase in one window, with the layout of [Fork](https://git-fork.com).
 
 ![Bonsai showing the commit graph with branches, tags and a stash, and the details of the selected commit](images/graph.png)
+
+## Why Bonsai
+
+- **One tab for the whole workflow.** History, local changes, stashes, fetch, pull and push, merge and rebase sit together instead of being spread over views and the command palette.
+- **You see before you act.** Bonsai tells you ahead of time which files would conflict in a merge, cherry-pick or revert, whether a pull or a checkout would be refused because of local changes, and whether they would come back cleanly.
+- **No Git editor, no terminal.** Interactive rebase, amend, conflict resolution and hook messages are handled in dialogs.
+- **It builds on VS Code's own Git extension.** Bonsai needs it and uses it for repository detection. It does not replace the Source Control view, and the two can stay open side by side.
+- **Local and private.** Bonsai talks to nothing but your Git remotes. See [Privacy](#privacy).
 
 ## Getting started
 
@@ -11,50 +19,73 @@ A full Git client in a VS Code tab. See your whole history as a graph, stage sin
 
 With several repositories in the workspace, Bonsai starts with the one of the file you have open, else the one of the first folder. The dropdown at the top left switches between them; until you use it, Bonsai follows the repository you select in the Source Control view. A switch closes the open windows and questions of the old repository, and each repository keeps its own draft of the commit message.
 
-## What you can do
+## Features
+
+<!-- Demo spots: each demo-x marker below is where a GIF goes. Replace it with ![Description](images/demo-x.gif) once the file exists in images/. -->
 
 ### Follow the history
 
-The graph shows every branch, remote branch, tag and stash in one view. Click a commit to see its changed files and diffs; the arrow at the right of the tabs folds that pane down to its tab row and back. The button next to the arrow moves the details into a tab of their own, "Bonsai: Details", which you can drag to another window or monitor; it follows the commit you select, and "Show here" brings the details back under the graph. Type in the filter box to find a commit by its message, author or hash: older commits load as you search, and Enter jumps to the next match.
+The graph shows every branch, remote branch, tag and stash in one view. Click a commit to see its changed files and diffs. Type in the filter box to find a commit by its message, author or hash: older commits load as you search, and Enter jumps to the next match.
 
-A remote branch carries the logo of its service (GitHub, GitLab, Bitbucket, Gitea or Codeberg, told by the host name), or a cloud.
+- **Sidebar:** branches, remotes, tags and stashes as folders, so `feature/login` sits inside `feature`. The folders on the way to the current branch open by themselves. Right-click almost anything for what you can do with it.
+- **Remote logos:** a remote branch carries the logo of its service (GitHub, GitLab, Bitbucket, Gitea or Codeberg, told by the host name), or a cloud.
+- **Double-click a commit** that has a branch on it to check that branch out.
 
-The sidebar lists branches, remotes, tags and stashes as folders, so `feature/login` sits inside `feature`. The folders on the way to the current branch open by themselves. Right-click almost anything for what you can do with it.
+### Branches in the Activity Bar
 
-The same list is also a view of its own: click the Bonsai icon in the Activity Bar. A click on a branch shows it in the Bonsai tab (opening the tab if it is closed), a double-click checks it out, and a right-click offers the menu of the sidebar. Questions and windows of these actions appear in the Bonsai tab. While the view can be seen, the Bonsai tab hides its own sidebar and uses the room for the graph.
+<!-- demo-refsview -->
+
+Click the Bonsai icon in the Activity Bar for the same branch, remote, tag and stash list as a view of its own. A click shows the branch in the Bonsai tab (opening the tab if it is closed), a double-click checks it out, and a right-click offers the menu of the sidebar. While the view can be seen, the Bonsai tab hides its own sidebar and uses the room for the graph. Dragging a branch onto another is not possible in this view; the sidebar of the Bonsai tab allows it.
+
+### Details in a tab of their own
+
+<!-- demo-details -->
+
+The arrow at the right of the details tabs folds that pane down to its tab row and back. The button next to it moves the details into a tab of their own, "Bonsai: Details", which you can drag to another window or monitor. It follows the commit you select in the graph, and "Show here" brings the details back under the graph.
 
 ### Stage exactly what you want
 
 ![The Local Changes view with unstaged and staged files, a diff with hunk buttons and the commit box](images/changes.png)
 
-Open **Local Changes** to see unstaged and staged files next to the diff. Stage or discard a whole file, one hunk, or only the lines you selected: click a line, or drag over several. Right-click a line to open the file in the editor right there. Then write your message below and commit, or tick **Amend** to change the last commit.
+<!-- demo-staging -->
+
+Open **Local Changes** to see unstaged and staged files next to the diff. Stage or discard a whole file, one hunk, or only the lines you selected: click a line, or drag over several. Right-click a line to open the file in the editor at that line. Then write your message below and commit, or tick **Amend** to change the last commit. To stash only some files, select them in Local Changes and right-click.
 
 ### Resolve conflicts
 
 ![The merge dialog with both sides of a conflict at the top and the result at the bottom](images/merge.png)
 
-When a merge, cherry-pick, revert, rebase or stash stops on a conflict, a banner tells you how many files are left. The merge dialog shows both sides with the result below: tick the side you want for each conflict, or both, or edit the result by hand. If you prefer VS Code's merge editor, it's one click away.
+<!-- demo-conflict -->
+
+When a merge, cherry-pick, revert, rebase or stash stops on a conflict, a banner tells you how many files are left. The merge dialog shows both sides with the result below: tick the side you want for each conflict, or both, or edit the result by hand. If you prefer VS Code's merge editor, it is one click away.
 
 Before you start a merge, cherry-pick or revert, Bonsai does a dry run and names the files that would conflict.
 
 ### Rewrite history
 
+<!-- demo-rebase -->
+
 - **Interactive rebase:** pick, reword, squash, fix up, drop or reorder commits in a dialog. Git never opens an editor. If a hook refuses a new message, the rebase waits: **Resolve** puts the message into the commit box for Amend, and **Continue** goes on.
 - **Rebase, merge, cherry-pick, revert and reset** from the context menu of a commit or branch.
-- **Double-click a commit** that has a branch on it to check that branch out.
-- **Check out with local changes:** Bonsai asks first: leave them as they are, stash and reapply them, or discard them. It says beforehand whether Git would refuse or the changes would conflict.
 - **Drag a branch** onto another one to merge or rebase. This works when one of the two is the current branch.
-- **Stashes:** save, apply, rename and delete them, and look inside before applying. To put away only some files, select them in Local Changes and right-click.
+- **Stashes:** save, apply, rename and delete them, and look inside before applying.
+
+### Check out without losing work
+
+<!-- demo-checkout -->
+
+When you check out a branch with local changes, Bonsai asks first: leave them as they are, stash and reapply them, or discard them. It says beforehand whether Git would refuse or the changes would conflict.
 
 ### Stay in sync
 
+<!-- demo-pull -->
+
 Fetch, Pull and Push sit in the toolbar, and each branch shows how far it is ahead of or behind its upstream.
 
-Fetch asks from which remote, or from all of them, and removes the remote branches that are gone on the server. Pull fetches first (unless the remote was fetched in the last 20 seconds) and then shows what it is about to do. It starts at the upstream of your branch; pick another remote or branch and Bonsai fetches it and looks again, without changing what your branch tracks. A branch without an upstream starts with no branch chosen. "Pull into" on a remote branch in the sidebar opens the same window with that branch. The boxes **Rebase instead of merge** and **Stash and reapply local changes** start as you left them the last time (the first time, the rebase box follows your Git settings and the stash box is off). Under them the dialog says whether Git would refuse the pull because of your local changes, and whether they will come back cleanly or conflict, before anything happens. If they conflict, a window lists the files, the stash stays and the conflict banner takes over.
-
-Push asks first: which branch, where to, whether to track it, push all tags or force (with lease). If the push creates the remote branch and the server has something to say, Bonsai shows it afterwards, so the link GitLab or GitHub prints for a new merge or pull request is one click away.
-
-If the repository has a `pre-push` hook, the Output panel opens and shows what the hook prints while it runs. If the hook refuses the push, its message is in the error.
+- **Fetch** asks from which remote, or from all of them, and removes the remote branches that are gone on the server.
+- **Pull** fetches first (unless the remote was fetched in the last 20 seconds) and then shows what it is about to do. It starts at the upstream of your branch; pick another remote or branch and Bonsai fetches it and looks again, without changing what your branch tracks. A branch without an upstream starts with no branch chosen. "Pull into" on a remote branch in the sidebar opens the same window with that branch. The boxes **Rebase instead of merge** and **Stash and reapply local changes** start as you left them the last time (the first time, the rebase box follows your Git settings and the stash box is off). Before anything happens, the window says whether Git would refuse the pull because of your local changes, and whether they will come back cleanly or conflict. If they conflict, a window lists the files, the stash stays and the conflict banner takes over.
+- **Push** asks first: which branch, where to, whether to track it, push all tags or force (with lease). If the push creates the remote branch and the server has something to say, Bonsai shows it afterwards, so the link GitLab or GitHub prints for a new merge or pull request is one click away.
+- **Hooks:** if the repository has a `pre-push` hook, the Output panel opens and shows what the hook prints while it runs. If the hook refuses the push, its message is in the error.
 
 Pushing uses your Git credentials, such as the Git Credential Manager or an SSH key. If Git can't sign in by itself, Bonsai falls back to VS Code's sign-in; the server's answer isn't shown then.
 
@@ -96,4 +127,4 @@ The layout follows [Fork](https://git-fork.com), a desktop Git client. Bonsai is
 
 [MIT](LICENSE)
 
-Want to build it yourself? See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Want to build it yourself? See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Changes per version are in the [changelog](CHANGELOG.md).
