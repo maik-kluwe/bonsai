@@ -1,4 +1,4 @@
-.PHONY: test test-file mutate build screenshots
+.PHONY: test test-file mutate build screenshots recordings
 
 # Compile and run all tests (2 to 3 minutes on Windows)
 test:
@@ -23,3 +23,8 @@ build: test
 # Retake the README images in images/ (needs build/ and takes over mouse and keyboard for about a minute)
 screenshots:
 	powershell -ExecutionPolicy Bypass -File scripts/screenshots/take.ps1
+
+# Record the demo GIFs images/demo-*.gif: make recordings, or only some: make recordings ONLY=pull,rebase
+# (needs build/ and ffmpeg, takes over mouse, keyboard and the primary screen for about 10 minutes)
+recordings:
+	powershell -ExecutionPolicy Bypass -File scripts/recordings/record.ps1 $(if $(ONLY),-Only $(ONLY))
