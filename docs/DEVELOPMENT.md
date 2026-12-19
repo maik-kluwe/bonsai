@@ -40,6 +40,7 @@ To try the extension without installing it, open the folder in VS Code and press
 | `scripts/reload-vscode.ps1` | Reloads all open VS Code windows, e.g. after installing a fresh `.vsix` |
 | `scripts/mutate.mjs` | The tool behind `make mutate` |
 | `scripts/screenshots/` | Retakes the README images, see below |
+| `scripts/recordings/` | Records the demo GIFs `images/demo-*.gif`, see below |
 
 PowerShell scripts need `-ExecutionPolicy Bypass` on a system that blocks scripts, e.g. `powershell -ExecutionPolicy Bypass -File scripts/reload-vscode.ps1`.
 
@@ -50,6 +51,8 @@ PowerShell scripts need `-ExecutionPolicy Bypass` on a system that blocks script
 ### README images
 
 `scripts/screenshots/new-repo.ps1` builds a demo repo, `scripts/screenshots/take.ps1` starts a separate VS Code with a clean profile (it never touches your own window), drives it with mouse and keyboard and photographs it. Don't use the mouse or keyboard while it runs, that takes about a minute.
+
+`scripts/recordings/record.ps1` (`make recordings`, or `make recordings ONLY=pull,rebase`) records the demo GIFs `images/demo-<name>.gif` in the same kind of separate VS Code, filmed with ffmpeg. Run `npm run package` first, and add `-Fresh` after packaging a new version. It takes over the primary screen for about 10 minutes and stops before any key stroke or click if the separate VS Code is not the window in front. When the interface moves, change the coordinates in the clip and check the result with `ffmpeg -i images/demo-x.gif -vf fps=1,tile=3x4 sheet.png`.
 
 ### Icon
 
