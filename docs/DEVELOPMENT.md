@@ -159,7 +159,7 @@ What each feature does from the user's side, including what it refuses, what it 
 
 ### Toolbar
 
-Fetch, Pull and Push (each opens a dialog), Branch, Stash and Activity. Ahead/behind shows as a badge. While no repository is open, Fetch, Pull, Push, Branch, Stash, Refresh and the filter fields are greyed out; Activity stays on. The Stash button has a dropdown: apply one of the recent stashes, or save a snapshot (stash and apply again at once). A snapshot without local changes saves and applies nothing; an information message says so.
+Fetch, Pull and Push (each opens a dialog), Branch, Stash and Activity. Ahead/behind shows as a badge. While no repository is open, Fetch, Pull, Push, Branch, Stash, Refresh and the filter fields are greyed out; Activity stays on. In that state the Bonsai tab hides the navigation, the sidebar, the graph and the commit box, and shows "No repository is open." in the middle with an "Add repository…" button (the same folder dialog as in the Activity Bar view); the toolbar, Activity and the repository dropdown stay. With a repository again, everything is back as it was, and a commit message typed before stays. The Stash button has a dropdown: apply one of the recent stashes, or save a snapshot (stash and apply again at once). A snapshot without local changes saves and applies nothing; an information message says so.
 
 ### Activity
 

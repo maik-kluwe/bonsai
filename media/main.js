@@ -207,6 +207,13 @@
     renderRows();
   }
 
+  /** Nothing open: the sidebar, the views and the commit box are hidden (not emptied) and the note takes the room. */
+  function setNoRepo(/** @type {boolean} */ none) {
+    $('#no-repo').hidden = !none;
+    for (const el of document.querySelectorAll('#sidebar, main > .splitter, #center')) /** @type {HTMLElement} */ (el).hidden = none;
+  }
+  $('#no-repo-add').addEventListener('click', () => toHost({ type: 'addRepo' }));
+
   // ---------- Messages from the extension host ----------
 
   window.addEventListener('message', e => {
@@ -219,6 +226,8 @@
     switch (m.type) {
       case 'repos':
         showRepo(m.selected);
+        // Without a repository the layout gives way to a note with a way to add one; the drafts stay in the hidden commit box
+        setNoRepo(m.repos.length === 0);
         // Without a repository nothing here has anything to act on; the activity list and the repository list stay
         document.querySelectorAll('[data-action], #stash-menu, #refresh, #filter, #ref-filter').forEach(el => { /** @type {HTMLButtonElement | HTMLInputElement} */ (el).disabled = m.repos.length === 0; });
         repoSel.innerHTML = m.repos.map(r => `<option value="${esc(r.root)}" title="${esc(r.root)}" ${r.root === m.selected ? 'selected' : ''}>${esc(r.name)}</option>`).join('')

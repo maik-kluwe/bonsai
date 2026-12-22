@@ -3,7 +3,7 @@ import { strict as assert } from 'assert';
 import * as path from 'path';
 import { Scenario } from './scenario';
 import type { WebviewPage } from './dom';
-import { REFS_TO_HOST_TYPES } from '../window/protocol';
+import { DETAILS_TO_HOST_TYPES, REFS_TO_HOST_TYPES, TO_HOST_TYPES } from '../window/protocol';
 
 // README, "Follow the history": the view of the refs in the Activity Bar also manages the open repositories. The view is
 // media/refsview.js in jsdom; what the Git extension does with "add" and "close" is the controller's part
@@ -248,5 +248,46 @@ describe('the toolbar of the graph view without a repository', () => {
 
     s.page.send({ type: 'repos', repos: [{ root: s.h.t.dir, name: 'again' }], selected: s.h.t.dir });
     assert.ok(states().every(d => !d), 'a repository opens: all are on again');
+  });
+});
+
+describe('the Bonsai tab without a repository', () => {
+  const shown = () => ['#sidebar', '#nav', '#center', '#c-subject', '#c-commit'].map(sel => {
+    for (let e: HTMLElement | null = s.page.$(sel); e; e = e.parentElement) if (e.hidden) return false;
+    return true;
+  });
+
+  test('shows a note and a button to add one in place of the navigation, the sidebar and the commit box, and is back with a repository', async () => {
+    s = new Scenario();
+    s.h.t.write('a.txt', 'one\n'); s.h.t.commit('first commit');
+    await s.h.repo.status();
+    await s.open();
+    assert.equal(s.page.$('#no-repo').hidden, true);
+    await s.click('[data-view="changes"]'); // the commit box belongs to this view
+    assert.deepEqual(shown(), [true, true, true, true, true]);
+    s.page.type('#c-subject', 'draft');
+
+    s.page.send({ type: 'repos', repos: [], selected: undefined });
+    assert.equal(s.page.$('#no-repo').hidden, false);
+    assert.equal(s.page.text('#no-repo p'), 'No repository is open.');
+    assert.equal(s.page.text('#no-repo-add'), 'Add repository…');
+    assert.deepEqual(shown(), [false, false, false, false, false]);
+    assert.equal(s.page.$<HTMLSelectElement>('#repo').options[0].text, 'No repository', 'the dropdown stays');
+    assert.equal(s.page.$<HTMLButtonElement>('#activity').disabled, false);
+
+    await s.click('#no-repo-add');
+    assert.deepEqual(s.page.sentOf('addRepo'), [{ type: 'addRepo' }]);
+    assert.deepEqual(s.windowMessages.filter(m => m.type === 'addRepo'), [{ type: 'addRepo' }], 'the host gets it');
+
+    s.page.send({ type: 'repos', repos: [{ root: s.h.t.dir, name: 'again' }], selected: s.h.t.dir });
+    assert.equal(s.page.$('#no-repo').hidden, true);
+    assert.deepEqual(shown(), [true, true, true, true, true]);
+    assert.equal(s.page.$<HTMLInputElement>('#c-subject').value, 'draft', 'what was typed is still there');
+    assert.deepEqual(s.page.errors, []);
+  });
+
+  test('the Details tab may not send the way to add a repository', () => {
+    assert.ok(!DETAILS_TO_HOST_TYPES.includes('addRepo'));
+    assert.ok(TO_HOST_TYPES.includes('addRepo'));
   });
 });

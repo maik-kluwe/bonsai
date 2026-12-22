@@ -44,6 +44,7 @@ export function pageHtml(o: PageOptions): string {
   </header>
   <div id="mergebar" hidden></div>
   <main>
+    <div id="no-repo" hidden><p>${t('noRepoHint')}</p><button id="no-repo-add" type="button">${t('addRepoEntry')}</button></div>
     <aside id="sidebar">
       <nav id="nav">
         <div class="nav-item" data-view="changes"><span class="ico" data-icon="changes"></span>${t('navChanges')}<span class="count" id="changes-count"></span></div>
