@@ -219,6 +219,8 @@
     switch (m.type) {
       case 'repos':
         showRepo(m.selected);
+        // Without a repository nothing here has anything to act on; the activity list and the repository list stay
+        document.querySelectorAll('[data-action], #stash-menu, #refresh, #filter, #ref-filter').forEach(el => { /** @type {HTMLButtonElement | HTMLInputElement} */ (el).disabled = m.repos.length === 0; });
         repoSel.innerHTML = m.repos.map(r => `<option value="${esc(r.root)}" title="${esc(r.root)}" ${r.root === m.selected ? 'selected' : ''}>${esc(r.name)}</option>`).join('')
           || `<option>${t('noRepo')}</option>`;
         break;

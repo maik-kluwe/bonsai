@@ -152,7 +152,7 @@ export type Answer = string | number[] | PullAnswer;
 
 /** A question the view shows in a window of its own (`Ui` in ui.ts; the list kinds are its pick and pickMany). */
 export type Question =
-  | { kind: 'buttons'; message: string; buttons: string[]; detail?: string }
+  | { kind: 'buttons'; message: string; buttons: string[]; detail?: string; /** The text of the way back, where "Cancel" would read like the main button */ back?: string }
   | { kind: 'input'; message: string; value?: string }
   | {
     kind: 'one' | 'many'; title: string; hint?: string; /** The text of the main button */ action?: string; /** Rows of name and value above the list */ facts?: [string, string][];

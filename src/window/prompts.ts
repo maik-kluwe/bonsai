@@ -40,7 +40,7 @@ export class Prompts {
   cancel(): void { this.answer(this.id); }
 
   readonly ui: PromptUi = {
-    confirm: async (message, action, detail) => this.index(await this.ask({ kind: 'buttons', message, buttons: [action], detail }), 1) !== undefined,
+    confirm: async (message, action, detail, back) => this.index(await this.ask({ kind: 'buttons', message, buttons: [action], detail, back }), 1) !== undefined,
     choose: async (message, buttons, detail) => {
       const i = this.index(await this.ask({ kind: 'buttons', message, buttons, detail }), buttons.length);
       return i === undefined ? undefined : buttons[i];

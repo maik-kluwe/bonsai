@@ -162,6 +162,25 @@ describe('Pull', () => {
     assert.equal(s.page.$('#mergebar').hidden, false, 'the banner takes over');
   });
 
+  test('a rebasing pull that stops on a conflict is logged as stopped, not as succeeded', async () => {
+    await start();
+    s.colleaguePushes('a.txt', 3, 'from the colleague');
+    s.editLocally('a.txt', 3, 'from me');
+    s.h.t.git('commit', '-q', '-am', 'mine');
+    await fetchButton();
+    await pull();
+    box('rebase').click();
+    await s.click('#pulldlg [data-pullact="pull"]');
+    assert.equal(s.page.$('#conflictdlg').hidden, false, 'the rebase stopped');
+
+    await s.click('#activity');
+    const first = s.page.$('#activity-pop .act-item');
+    assert.match(first.textContent ?? '', /Pull/);
+    assert.ok(first.classList.contains('open'), 'marked as open');
+    assert.match(s.page.text('#activity-pop .act-detail'), /stopped, waiting for you/);
+    assert.doesNotMatch(s.page.text('#activity-pop .act-detail'), /succeeded/);
+  });
+
   test('without the stash box Git refuses a pull that is in the way, and the user hears why', async () => {
     await start();
     s.colleaguePushes('a.txt', 20, 'from the colleague');

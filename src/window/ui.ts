@@ -38,8 +38,8 @@ export interface PullUi {
  * theirs use VS Code dialogs, and the tests answer from a script; that is why the flows in flows.ts can run against a real Git repository without a window.
  */
 export interface Ui {
-  /** Modal question with one way to say yes (the button text). */
-  confirm(message: string, action: string, detail?: string): Promise<boolean>;
+  /** Modal question with one way to say yes (the button text). `back` names the way out where "Cancel" would read like the yes. */
+  confirm(message: string, action: string, detail?: string, back?: string): Promise<boolean>;
   /** Modal question with several answers; the button pressed, or undefined if the dialog was dismissed. */
   choose(message: string, buttons: string[], detail?: string): Promise<string | undefined>;
   /** An operation stopped on conflicts: the files, and what Git printed. The banner in the panel takes over from there. */
@@ -65,7 +65,11 @@ export interface Ui {
 }
 
 export const vscodeUi: Ui = {
-  async confirm(message, action, detail) {
+  async confirm(message, action, detail, back) {
+    if (back) {
+      const yes: vscode.MessageItem = { title: action };
+      return (await vscode.window.showWarningMessage(message, { modal: true, detail }, yes, { title: back, isCloseAffordance: true })) === yes;
+    }
     return !!(await vscode.window.showWarningMessage(message, { modal: true, detail }, action));
   },
   choose(message, buttons, detail) {

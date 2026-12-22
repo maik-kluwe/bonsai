@@ -224,3 +224,29 @@ describe('the repositories in the header of the view of the refs', () => {
     assert.deepEqual(view.errors, []);
   });
 });
+
+describe('the toolbar of the graph view without a repository', () => {
+  const acting = '[data-action], #stash-menu, #refresh, #filter, #ref-filter';
+  const states = () => [...s.page.document.querySelectorAll<HTMLButtonElement>(acting)].map(b => b.disabled);
+
+  test('has nothing to act on: Fetch, Pull, Push and the rest are off and do nothing, until a repository is there', async () => {
+    s = new Scenario();
+    s.h.t.write('a.txt', 'one\n'); s.h.t.commit('first commit');
+    await s.h.repo.status();
+    await s.open();
+    assert.ok(states().length >= 8, 'the buttons are found');
+    assert.ok(states().every(d => !d), 'with a repository all are on');
+
+    s.page.send({ type: 'repos', repos: [], selected: undefined });
+    assert.ok(states().every(d => d), `all off, but: ${states()}`);
+    assert.equal(s.page.$<HTMLButtonElement>('#activity').disabled, false, 'the activity list covers all repositories');
+    for (const action of ['fetch', 'pull', 'push', 'branch', 'stash']) {
+      await s.click(`[data-action="${action}"]`);
+      assert.equal(s.page.$('#fetchdlg').hidden && s.page.$('#pushdlg').hidden, true, `${action} opens nothing`);
+    }
+    assert.deepEqual([...s.page.sentOf('fetch'), ...s.page.sentOf('pull'), ...s.page.sentOf('action')], [], 'and sends nothing');
+
+    s.page.send({ type: 'repos', repos: [{ root: s.h.t.dir, name: 'again' }], selected: s.h.t.dir });
+    assert.ok(states().every(d => !d), 'a repository opens: all are on again');
+  });
+});

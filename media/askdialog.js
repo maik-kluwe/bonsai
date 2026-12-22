@@ -67,7 +67,7 @@
       <div class="mhead"><b>${esc(title)}</b><span class="grow"></span><button data-askact="close" title="${t('cancel')}">✕</button></div>
       ${body(q)}
       <div class="mfoot"><span class="grow"></span>
-        ${buttons.map((/** @type {string} */ b, /** @type {number} */ i) => `<button${i ? '' : ' class="primary"'} data-askact="ok" data-n="${i}">${esc(b)}</button>`).join('')}<button data-askact="close">${t('cancel')}</button></div>
+        ${buttons.map((/** @type {string} */ b, /** @type {number} */ i) => `<button${i ? '' : ' class="primary"'} data-askact="ok" data-n="${i}">${esc(b)}</button>`).join('')}<button data-askact="close">${esc(q.back ?? t('cancel'))}</button></div>
     </div>`;
       },
     };

@@ -79,6 +79,14 @@ describe('ActivityLog', () => {
     assert.deepEqual(log.entries.map(e => [e.title, e.ok, e.viaApi]), [['C', false, false], ['B', true, true], ['A', true, false]]);
   });
 
+  test('an action that ended on a conflict is open, not succeeded; a failure stays a failure', () => {
+    const log = new ActivityLog();
+    assert.deepEqual(log.record({ title: 'Pull' }, 'r', rec({ commands: [cmd], open: true }))?.open, true);
+    assert.equal(log.record({ title: 'Pull' }, 'r', rec({ commands: [cmd] }))?.open, false);
+    const both = log.record({ title: 'Pull' }, 'r', rec({ commands: [cmd], open: true, error: 'boom' }));
+    assert.deepEqual([both?.ok, both?.open], [false, false]);
+  });
+
   test('keeps the newest entries only, with growing ids', () => {
     const log = new ActivityLog();
     for (let i = 0; i < MAX_ENTRIES + 5; i++) log.record({ title: `#${i}` }, 'r', rec({ api: true }));

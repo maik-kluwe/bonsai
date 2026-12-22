@@ -7,6 +7,7 @@ import { checkHunk, hunkBody, hunkPatch, linesPatch, parseDiff, type Hunk, type 
 import { mergeInfo } from '../data/snapshot';
 import { repoRelative } from '../shared/paths';
 import { stashLabel } from '../git/changes';
+import { currentAction } from './activityLog';
 import { t } from '../shared/i18n';
 import type { Strings } from '../shared/i18n';
 import type { CheckoutUi, PullUi, Ui } from './ui';
@@ -45,6 +46,9 @@ export const PULL_CHOICE_KEY = 'bonsai.pullChoice';
  */
 export async function finish(ui: Ui, repo: Repository, outcome?: Outcome): Promise<void> {
   await repo.status();
+  // The action is not done: the activity log says so instead of "succeeded"
+  const running = currentAction.getStore();
+  if (running && (outcome?.conflicted || outcome?.stopped)) running.open = true;
   if (outcome?.conflicted) {
     await ui.conflicts(outcome.output, repo.state.mergeChanges.map(c => repoRelative(repo.rootUri.fsPath, c.uri.fsPath)));
   } else if (outcome?.stopped) {
@@ -186,6 +190,8 @@ export async function runRebaseSkip(c: FlowCtx): Promise<void> {
 }
 
 const ABORT_TEXT = { merge: 'confirmAbortMerge', cherryPick: 'confirmAbortCherryPick', revert: 'confirmAbortRevert', rebase: 'confirmAbortRebase' } as const;
+/** The button that aborts says what it aborts: in German both it and the way out would otherwise read "Abbrechen". */
+const ABORT_BUTTON = { merge: 'abortMerge', cherryPick: 'abortCherryPick', revert: 'abortRevert', rebase: 'abortRebase' } as const;
 
 /**
  * Aborts whichever of merge, cherry-pick, revert or rebase is running. Conflicts without a marker (stash apply) have
@@ -198,7 +204,7 @@ export async function runAbort(c: FlowCtx): Promise<void> {
     if (await c.ui.confirm(t('confirmDiscardAll'), t('discard'))) { await c.svc.discardAll(); await c.repo.status(); }
     return;
   }
-  if (await c.ui.confirm(t(ABORT_TEXT[running.kind]), t('abort'))) { await c.svc.abort(running.kind); await c.repo.status(); }
+  if (await c.ui.confirm(t(ABORT_TEXT[running.kind]), t(ABORT_BUTTON[running.kind]), undefined, t('back'))) { await c.svc.abort(running.kind); await c.repo.status(); }
 }
 
 /**

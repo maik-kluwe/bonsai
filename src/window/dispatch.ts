@@ -1,12 +1,10 @@
-import { AsyncLocalStorage } from 'async_hooks';
 import * as path from 'path';
-import { ActivityLog, ActivityRecorder, describeAction, formatCommand, isWriteCommand } from './activityLog';
+import { ActivityLog, ActivityRecorder, currentAction, describeAction, formatCommand, isWriteCommand } from './activityLog';
 import { READ_ONLY_TYPES, UNBOUND_TYPES, handleRepoMessage, isRepoMessage, type MessageCtx } from './messages';
 import { sameRoot } from '../shared/paths';
 import type { ToHost, ToWebview } from './protocol';
 
-/** The activity log entry the running action belongs to; Git commands and API calls find it here without being passed it. */
-export const currentAction = new AsyncLocalStorage<ActivityRecorder | undefined>();
+export { currentAction };
 
 /** The trace of a Git command: one that changes something is noted in the running action. */
 export function recordCommand(args: string[], stdout: string, stderr: string, ok: boolean): void {

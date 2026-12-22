@@ -11,8 +11,8 @@ let s: Scenario;
 afterEach(() => s?.dispose());
 
 /** main and topic change line 5 of a.txt differently. */
-async function twoBranchesThatClash() {
-  s = new Scenario();
+async function twoBranchesThatClash(dialogs = false) {
+  s = new Scenario({ dialogs });
   const { t } = s.h;
   t.write('a.txt', lines(10)); t.commit('base');
   t.git('checkout', '-q', '-b', 'topic');
@@ -66,6 +66,27 @@ describe('before a merge', () => {
 });
 
 describe('a merge that stops on a conflict', () => {
+  test('is in the activity list as stopped, not as succeeded', async () => {
+    await twoBranchesThatClash();
+    await mergeTopic();
+    await s.click('#activity');
+    assert.match(s.page.text('#activity-pop'), /stopped, waiting for you/);
+    assert.doesNotMatch(s.page.text('#activity-pop'), /succeeded/);
+    assert.ok(s.page.$('#activity-pop .act-item.open'), 'the entry is marked');
+    assert.equal(s.page.document.querySelectorAll('#activity-pop .act-item.failed').length, 0, 'it is no failure');
+  });
+
+  test('asks before aborting with a button that says what it aborts, and a way back that does not read the same', async () => {
+    await twoBranchesThatClash(true);
+    await mergeTopic();
+    await s.click('#askdlg [data-askact="ok"]'); // the merge options, as they come
+    await s.click('#mergebar button:last-of-type');
+    const buttons = [...s.page.document.querySelectorAll('#askdlg .mfoot button')].map(b => (b.textContent ?? '').trim());
+    assert.deepEqual(buttons, ['Abort merge', 'Back']);
+    await s.click('#askdlg .mfoot [data-askact="close"]');
+    assert.equal(s.page.$('#mergebar').hidden, false, 'going back leaves the merge open');
+  });
+
   test('shows the banner with the number of files left, and a window naming them', async () => {
     await twoBranchesThatClash();
     await mergeTopic();

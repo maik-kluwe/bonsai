@@ -62,6 +62,8 @@ body.dragging.rows { cursor: row-resize; }
 }
 .toolbar button:hover { background: var(--vscode-toolbar-hoverBackground); }
 .toolbar button:active { background: var(--vscode-toolbar-activeBackground); }
+.toolbar button:disabled { opacity: 0.4; cursor: default; background: transparent; }
+.toolbar input:disabled, #ref-filter:disabled { opacity: 0.5; }
 .toolbar .ico { font-size: var(--icon); line-height: 18px; }
 .toolbar .badge {
   position: absolute;
@@ -809,11 +811,13 @@ button.primary:disabled { opacity: 0.5; cursor: default; }
 .act-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 0.92em; min-height: 1.3em; }
 .act-item.sel .act-sub, .act-item.sel .act-time { color: inherit; opacity: 0.85; }
 .act-item.failed .act-title { color: var(--vscode-errorForeground); }
-.act-item.sel.failed .act-title { color: inherit; }
+.act-item.open .act-title { color: var(--vscode-editorWarning-foreground, #cca700); }
+.act-item.sel.failed .act-title, .act-item.sel.open .act-title { color: inherit; }
 .act-detail { overflow: auto; padding: 8px 12px; }
 .act-head { display: flex; justify-content: space-between; gap: 12px; }
 .act-when { color: var(--muted); }
 .act-when.bad { color: var(--vscode-errorForeground); }
+.act-when.warn { color: var(--vscode-editorWarning-foreground, #cca700); }
 .act-repo { margin: 2px 0 8px; color: var(--muted); }
 .act-cmd { margin-top: 8px; font-family: var(--vscode-editor-font-family, monospace); font-weight: 700; word-break: break-all; }
 .act-out { margin: 6px 0 0; font-family: var(--vscode-editor-font-family, monospace); white-space: pre-wrap; word-break: break-word; color: var(--muted); }

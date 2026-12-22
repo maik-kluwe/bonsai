@@ -26,9 +26,11 @@ export class ScriptedUi implements Ui, CheckoutUi, PullUi {
   /** Default: the boxes as they come pre-ticked. */
   pickManyAnswer: (items: PickItem[]) => PickItem[] | undefined = items => items.filter(i => i.picked);
 
-  async confirm(message: string, action: string, detail?: string) {
+  /** The button texts of the last confirm: the yes, and the way back (undefined: the standard one). */
+  confirmButtons: { action: string; back?: string } | undefined;
+  async confirm(message: string, action: string, detail?: string, back?: string) {
     this.asked.push(`confirm: ${message}`);
-    void action;
+    this.confirmButtons = { action, back };
     this.detail = detail;
     return this.confirmAnswer;
   }

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'async_hooks';
 import type { ToHost } from './protocol';
 import { stashLabel } from '../git/changes';
 
@@ -17,6 +18,8 @@ export interface ActivityEntry {
   title: string;
   subtitle?: string;
   ok: boolean;
+  /** Not failed, but stopped: a conflict or a paused rebase waits for the user. The entry of what ends it follows later. */
+  open: boolean;
   /** Only commands that change something; reading commands (log, diff, rev-parse …) are left out. */
   commands: LoggedCommand[];
   error?: string;
@@ -30,7 +33,12 @@ export class ActivityRecorder {
   /** Set when the action called the Git extension API instead of the CLI. */
   api = false;
   error: string | undefined;
+  /** Set when the action ended on a conflict or a paused rebase instead of finishing. */
+  open = false;
 }
+
+/** The activity log entry the running action belongs to; Git commands and API calls find it here without being passed it. */
+export const currentAction = new AsyncLocalStorage<ActivityRecorder | undefined>();
 
 export const MAX_ENTRIES = 100;
 export const MAX_OUTPUT = 4000;
@@ -128,6 +136,7 @@ export class ActivityLog {
       title: desc.title,
       subtitle: rec.error ? firstLine(rec.error) : desc.subtitle,
       ok: !rec.error,
+      open: !rec.error && rec.open,
       commands: rec.commands.map(c => ({ ...c, output: clip(c.output) })),
       error: rec.error && clip(rec.error),
       viaApi: rec.api,
