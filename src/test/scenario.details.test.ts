@@ -163,6 +163,19 @@ describe('the details in a tab of their own', () => {
     assert.deepEqual(view.sentOf('openDiff').at(-1), { type: 'openDiff', hash, parent, status: 'M', path: 'a.txt' });
     assert.ok(s.windowMessages.some(m => m.type === 'openDiff'), 'the host opens it');
 
+    // The same menu by keyboard: arrows mark, Enter chooses, Escape closes
+    const before = view.sentOf('copy').length;
+    view.rightClick(file(view, 'a.txt'));
+    view.key('#menu', 'ArrowDown');
+    view.key('#menu', 'ArrowDown');
+    assert.deepEqual([...view.document.querySelectorAll('#menu .mi.active')].map(e => e.textContent), ['Copy path']);
+    view.key('#menu', 'Enter');
+    assert.equal(view.$('#menu').hidden, true);
+    assert.equal(view.sentOf('copy').length, before + 1, 'Copy path');
+    view.rightClick(file(view, 'a.txt'));
+    view.dom.window.dispatchEvent(new view.dom.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    assert.equal(view.$('#menu').hidden, true);
+
     // The look of the Changes tab: saved by the host, with a diff of more context
     view.click('#details .dtabs [data-tab="changes"]');
     await s.settle();

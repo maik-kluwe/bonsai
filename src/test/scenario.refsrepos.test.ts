@@ -108,6 +108,90 @@ describe('the repositories in the header of the view of the refs', () => {
     }
   });
 
+  test('the keys work in the menu of the repositories: arrows move the mark, Enter chooses, Escape gives the focus back to the header', async () => {
+    const { view, other } = await withTwoRepos();
+    const marked = () => [...view.document.querySelectorAll('#menu .mi.active')].map(e => (e.textContent ?? '').replace(/[✓✕\s]/g, ''));
+    const btn = view.$<HTMLButtonElement>('#repo-btn');
+    btn.focus();
+    view.click('#repo-btn', { detail: 1 });
+    assert.deepEqual(marked(), [], 'a mouse click marks nothing yet');
+    view.key('#repo-btn', 'ArrowDown');
+    assert.deepEqual(marked(), [path.basename(s.h.t.dir)]);
+    view.key('#repo-btn', 'ArrowDown');
+    view.key('#repo-btn', 'ArrowDown');
+    assert.deepEqual(marked(), ['Addrepository…'], 'down to the last entry');
+    view.key('#repo-btn', 'ArrowDown');
+    assert.deepEqual(marked(), [path.basename(s.h.t.dir)], 'and around');
+    view.key('#repo-btn', 'ArrowUp');
+    assert.deepEqual(marked(), ['Addrepository…'], 'up wraps the other way');
+    view.key('#repo-btn', 'Home');
+    assert.deepEqual(marked(), [path.basename(s.h.t.dir)]);
+    view.key('#repo-btn', 'End');
+    assert.deepEqual(marked(), ['Addrepository…']);
+    view.key('#repo-btn', 'ArrowUp');
+    assert.deepEqual(marked(), ['second-repo']);
+
+    view.key('#repo-btn', 'Enter');
+    await s.settle();
+    assert.deepEqual(view.sentOf('selectRepo'), [{ type: 'selectRepo', root: other }]);
+    assert.equal(view.$('#menu').hidden, true);
+    assert.equal(view.document.activeElement, btn, 'the focus is back on the header');
+
+    // Escape closes it as before and hands the focus back as well
+    view.click('#repo-btn', { detail: 1 });
+    (view.document.activeElement as HTMLElement).blur();
+    view.key('#repo-btn', 'ArrowDown');
+    view.dom.window.dispatchEvent(new view.dom.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    assert.equal(view.$('#menu').hidden, true);
+    assert.equal(view.document.activeElement, btn);
+    assert.deepEqual(view.sentOf('selectRepo').length, 1, 'Escape chooses nothing');
+    assert.deepEqual([...view.errors], []);
+  });
+
+  test('opened with the keyboard the menu marks its first entry; Enter on the header with nothing marked closes it; the mouse marks as well', async () => {
+    const { view } = await withTwoRepos();
+    const marked = () => [...view.document.querySelectorAll('#menu .mi.active')].length;
+    view.click('#repo-btn', { detail: 0, bubbles: true } as MouseEventInit);
+    assert.equal(view.$('#menu').hidden, false);
+    assert.equal(marked(), 1, 'first entry marked');
+    assert.match(view.document.querySelector('#menu .mi.active')!.textContent!, new RegExp(path.basename(s.h.t.dir)));
+
+    view.dom.window.document.querySelector('#menu .mi:nth-of-type(2)')!.dispatchEvent(new view.dom.window.MouseEvent('mouseover', { bubbles: true }));
+    assert.match(view.document.querySelector('#menu .mi.active')!.textContent!, /second-repo/, 'the pointer moves the mark');
+    assert.equal(marked(), 1);
+
+    // Space on a marked entry chooses it, too
+    view.key('#repo-btn', ' ');
+    await s.settle();
+    assert.equal(view.sentOf('selectRepo').length, 1);
+
+    // Nothing marked: Enter keeps its meaning on the button (a keyboard click closes the open menu)
+    view.click('#repo-btn', { detail: 1 });
+    assert.equal(view.$('#menu').hidden, false);
+    view.click('#repo-btn', { detail: 0, bubbles: true } as MouseEventInit);
+    assert.equal(view.$('#menu').hidden, true);
+  });
+
+  test('a very long repository name is cut to one line in the menu, the full path stays as the tooltip', async () => {
+    s = new Scenario();
+    s.h.t.write('a.txt', 'one\n'); s.h.t.commit('first commit');
+    await s.h.repo.status();
+    await s.open();
+    const view = await s.openRefs();
+    const long = 'a-very-long-repository-name-'.repeat(8);
+    view.send({ type: 'repos', repos: [{ root: s.h.t.dir, name: path.basename(s.h.t.dir) }, { root: path.join('x', long), name: long }], selected: s.h.t.dir });
+    view.click('#repo-btn');
+    const item = entry(view, /a-very-long/);
+    assert.equal(item.title, path.join('x', long));
+    const lbl = item.querySelector<HTMLElement>('.lbl')!;
+    assert.equal(lbl.textContent, long, 'the text is whole, only drawn cut');
+    const css = view.css('#menu .lbl');
+    assert.deepEqual([css.overflow, css.textOverflow, css.minWidth], ['hidden', 'ellipsis', '0px']);
+    assert.equal(view.css('#menu .mi').whiteSpace, 'nowrap');
+    assert.match(view.css('#menu').maxWidth, /^(calc\(100vw - 8px\)|\d+px)$/, 'never wider than the view');
+    assert.deepEqual([...view.errors], []);
+  });
+
   test('another repository shown empties the tree until its refs come, and the header follows', async () => {
     const { view, other } = await withTwoRepos();
     assert.ok(view.document.querySelector('#refs .ref'), 'refs of the first');

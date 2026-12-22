@@ -24,6 +24,7 @@
   const { createLook } = w.BonsaiLook;
   const { createDetails } = w.BonsaiDetails;
   const { createMenus } = w.BonsaiMenus;
+  const { attach: attachMenuKeys } = w.BonsaiMenuKeys;
   const { createDetailsPane, formatDate } = w.BonsaiDetailsPane;
 
   const json = (/** @type {string} */ id) => JSON.parse(document.getElementById(id)?.textContent ?? 'null');
@@ -134,6 +135,8 @@
   }
   errorEl.addEventListener('click', e => { if (closest(/** @type {HTMLElement} */ (e.target), '[data-eclose]')) errorEl.hidden = true; });
 
+  const menuKeys = attachMenuKeys(menu);
+
   /**
    * The menu of a file, drawn as in the graph view (the same classes of main.css); only entries that send what the
    * tab may send.
@@ -143,6 +146,7 @@
     const items = all.filter(it => it && it.msg && allowed.includes(it.msg.type));
     menu.innerHTML = items.map((it, i) => `<div class="mi" data-i="${i}">${esc(it.label)}</div>`).join('');
     menu.hidden = false;
+    menuKeys.shown();
     const { innerWidth: W, innerHeight: H } = window;
     menu.style.left = Math.max(0, Math.min(e.clientX, W - menu.offsetWidth - 4)) + 'px';
     menu.style.top = Math.max(0, Math.min(e.clientY, H - menu.offsetHeight - 4)) + 'px';

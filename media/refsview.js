@@ -19,6 +19,7 @@
   const { ICONS, PROVIDERS } = /** @type {any} */ (window).BonsaiIcons;
   const { esc } = /** @type {any} */ (window).BonsaiDiffHtml;
   const { createMenus, localBranchName } = /** @type {any} */ (window).BonsaiMenus;
+  const { attach: attachMenuKeys } = /** @type {any} */ (window).BonsaiMenuKeys;
 
   const json = (/** @type {string} */ id) => JSON.parse(document.getElementById(id)?.textContent ?? 'null');
   /** Translations come from the host (German or English, depending on the VS Code language). */
@@ -193,16 +194,20 @@
     return out;
   }
 
-  /** The menu, drawn as in the graph view (the same classes of main.css). @param {{ clientX: number, clientY: number }} e  where the menu opens @param {any[]} all */
-  function showMenu(e, all) {
+  const menuKeys = attachMenuKeys(menu);
+
+  /** The menu, drawn as in the graph view (the same classes of main.css). @param {{ clientX: number, clientY: number }} e  where the menu opens @param {any[]} all @param {boolean} [byKey]  opened with the keyboard: the first entry is marked */
+  function showMenu(e, all, byKey = false) {
     const items = usable(all);
     // A list of the repositories marks the one shown (`checked`) and has a ✕ to close one (`close`)
     const marks = items.some(it => it && 'checked' in it);
+    menu.classList.toggle('repos', marks);
     menu.innerHTML = items.map((it, i) => !it ? '<div class="msep"></div>'
       : 'head' in it ? `<div class="mhead">${esc(it.head)}</div>`
-      : `<div class="mi" data-i="${i}"${it.title ? ` title="${esc(it.title)}"` : ''}>${marks ? `<span class="chk">${it.checked ? '✓' : ''}</span>` : ''}${esc(it.label)}`
+      : `<div class="mi" data-i="${i}"${it.title ? ` title="${esc(it.title)}"` : ''}>${marks ? `<span class="chk">${it.checked ? '✓' : ''}</span>` : ''}<span class="lbl">${esc(it.label)}</span>`
         + `${it.close ? `<span class="mx" data-x role="button" title="${esc(t('closeRepoTip', it.label))}" aria-label="${esc(t('closeRepoTip', it.label))}">✕</span>` : ''}</div>`).join('');
     menu.hidden = false;
+    menuKeys.shown(byKey);
     const { innerWidth: W, innerHeight: H } = window;
     menu.style.left = Math.max(0, Math.min(e.clientX, W - menu.offsetWidth - 4)) + 'px';
     menu.style.top = Math.max(0, Math.min(e.clientY, H - menu.offsetHeight - 4)) + 'px';
@@ -218,10 +223,12 @@
   // The menu of the repositories: opens under the button, and the button closes it again (the press closes it first)
   let repoMenuWasOpen = false;
   repoBtn.addEventListener('mousedown', () => { repoMenuWasOpen = !menu.hidden; });
-  repoBtn.addEventListener('click', () => {
+  repoBtn.addEventListener('click', e => {
     if (repoMenuWasOpen) { repoMenuWasOpen = false; return; }
+    // Enter or Space on the button while the menu is open (nothing marked in it): closes it
+    if (!menu.hidden) { menu.hidden = true; return; }
     const r = repoBtn.getBoundingClientRect();
-    showMenu({ clientX: r.left, clientY: r.bottom }, menus.repos({ repos: repoList, selected: repoSelected }));
+    showMenu({ clientX: r.left, clientY: r.bottom }, menus.repos({ repos: repoList, selected: repoSelected }), e.detail === 0);
   });
   $('#add-repo').addEventListener('click', () => vscode.postMessage({ type: 'addRepo' }));
 

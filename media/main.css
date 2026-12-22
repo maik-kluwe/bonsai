@@ -87,10 +87,10 @@ body.dragging.rows { cursor: row-resize; }
   border-radius: 3px;
   outline: none;
 }
-.toolbar select { min-width: 140px; max-width: 220px; font-weight: 600; }
-.repo-pick { position: relative; display: inline-flex; align-items: center; }
+.toolbar select { min-width: 140px; max-width: 220px; font-weight: 600; text-overflow: ellipsis; }
+.repo-pick { position: relative; display: inline-flex; align-items: center; max-width: 220px; }
 .repo-pick .ico { position: absolute; left: 7px; pointer-events: none; color: var(--muted); }
-.repo-pick select { padding-left: 26px; }
+.repo-pick select { padding-left: 26px; padding-right: 22px; }
 .toolbar input { width: 220px; }
 .toolbar select:focus, .toolbar input:focus { border-color: var(--vscode-focusBorder); }
 
@@ -205,9 +205,14 @@ body.refsview { background: var(--vscode-sideBar-background); }
 #norepo p { margin: 0 0 8px; }
 #norepo button { padding: 4px 12px; border: 1px solid transparent; border-radius: 3px; background: var(--vscode-button-background); color: var(--vscode-button-foreground); font: inherit; cursor: pointer; }
 #norepo button:hover { background: var(--vscode-button-hoverBackground); }
-/* The menu of the repositories: ✓ for the one shown, ✕ to close one */
+/* The menu of the repositories: ✓ for the one shown, ✕ to close one. A long name is cut to one line (the path is the tooltip) */
+#menu.repos { min-width: 160px; max-width: calc(100vw - 8px); }
+#menu.repos .mi { display: flex; align-items: center; white-space: nowrap; }
+#menu.repos .mi .chk { flex: none; }
+#menu.repos .mi .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#menu.repos .mi .mx { flex: none; }
 #menu .mi .chk { display: inline-block; width: 1.4em; }
-#menu .mi .mx { float: right; margin-left: 16px; padding: 0 4px; border-radius: 3px; opacity: 0.7; }
+#menu .mi .mx { margin-left: 16px; padding: 0 4px; border-radius: 3px; opacity: 0.7; }
 #menu .mi .mx:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
 /* The details tab (media/detailsview.js): the pane under the list of the graph view on a page of its own, as tall as the page */
 body.detailsview #details { flex: 1; height: auto; min-height: 0; }
@@ -350,7 +355,7 @@ svg .dot.head { stroke: var(--vscode-foreground); stroke-width: 2; }
   box-shadow: 0 2px 8px var(--vscode-widget-shadow);
 }
 #menu .mi { padding: 4px 14px; cursor: pointer; }
-#menu .mi:hover { background: var(--vscode-menu-selectionBackground); color: var(--vscode-menu-selectionForeground); }
+#menu .mi:hover, #menu .mi.active { background: var(--vscode-menu-selectionBackground); color: var(--vscode-menu-selectionForeground); }
 #error {
   position: fixed;
   bottom: 8px;

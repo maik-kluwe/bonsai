@@ -57,6 +57,7 @@
   const { mergeBanner } = /** @type {any} */ (window).BonsaiMergeBar;
   // Context menu contents as data, shared with the tests (media/menus.js)
   const { createMenus, localBranchName, checkoutTargets } = /** @type {any} */ (window).BonsaiMenus;
+  const { attach: attachMenuKeys } = /** @type {any} */ (window).BonsaiMenuKeys;
   // Marked lines inside a diff hunk, shared with the tests (media/linesel.js)
   const { createLineSelection } = /** @type {any} */ (window).BonsaiLineSel;
   const lineSel = createLineSelection();
@@ -1383,6 +1384,8 @@
     useMessage: (/** @type {string} */ message) => { setMessage(message); subjectEl.focus(); },
   };
 
+  const menuKeys = attachMenuKeys(menu);
+
   /**
    * @param {MouseEvent} e
    * @param {any[]} items  from media/menus.js: null = separator, {head} = heading, {label, msg | ui}
@@ -1393,6 +1396,7 @@
       : 'head' in it ? `<div class="mhead">${esc(it.head)}</div>`
       : `<div class="mi" data-i="${i}">${esc(it.label)}</div>`).join('');
     menu.hidden = false;
+    menuKeys.shown();
     const { innerWidth: W, innerHeight: H } = window;
     menu.style.left = Math.min(e.clientX, W - menu.offsetWidth - 4) + 'px';
     menu.style.top = Math.min(e.clientY, H - menu.offsetHeight - 4) + 'px';
