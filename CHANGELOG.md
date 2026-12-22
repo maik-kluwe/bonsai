@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0 - 2026-12-22
+
+### Added
+- The name of the repository at the top of the Branches view in the Activity Bar is a menu: switch between the open repositories, add one with "Add repository…" (a folder dialog), or close one with ✕ like in Source Control. Bonsai asks first when the repository has changes or something is running.
+- Without a repository, the Bonsai tab shows a short notice with a button to add one, as Fork does, instead of buttons that do nothing.
+- The menus (right-click, dropdowns, repositories) work with the keyboard: arrow keys, Home, End, Enter, Space and Escape.
+- The activity log marks a pull, merge, rebase, cherry-pick or revert that stops at a conflict as "stopped, waiting for you" (orange) instead of "succeeded".
+
+### Changed
+- The pull window opens at once and does not fetch. It shows "N new commits since the last fetch"; Pull itself fetches first.
+- The question before aborting a merge, rebase, cherry-pick or revert has buttons named after what they do ("Abort rebase" and "Back").
+- Long repository names are cut to one line in the menu.
+
 ## 0.8.0 - 2026-12-13
 
 ### Added
