@@ -35,6 +35,10 @@ The graph shows every branch, remote branch, tag and stash in one view. Click a 
 
 Click the Bonsai icon in the Activity Bar for the same branch, remote, tag and stash list as a view of its own. A click shows the branch in the Bonsai tab (opening the tab if it is closed), a double-click checks it out, and a right-click offers the menu of the sidebar. While the view can be seen, the Bonsai tab hides its own sidebar and uses the room for the graph. Dragging a branch onto another is not possible in this view; the sidebar of the Bonsai tab allows it. The repository name at the top of the view opens a menu of the open repositories: switch between them, add one from a folder, or close one with the ✕ next to it (the folder stays on disk and in the workspace, as with Close Repository in Source Control).
 
+![Opening the repository menu at the top of the view, switching to another repository and closing it again](images/demo-repos.gif)
+
+The menu in action: pick a repository to switch to it, close one with the ✕. **Add repository…** at the bottom asks for a folder and opens the Git repository in it.
+
 ### Details in a tab of their own
 
 ![Selecting commits and following them in the details tab](images/demo-details.gif)

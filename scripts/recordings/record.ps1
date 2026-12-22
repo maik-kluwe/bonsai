@@ -5,7 +5,7 @@
 # Needs: npm run package has run (build/bonsai-*.vsix) and ffmpeg. Add -Fresh after packaging a new version (reinstalls the extension).
 # Usage: powershell -ExecutionPolicy Bypass -File scripts/recordings/record.ps1 [-Only refsview,details] [-Fresh] [-Keep]
 param(
-  [string[]]$Only = @('refsview', 'details', 'staging', 'conflict', 'rebase', 'checkout', 'pull'),
+  [string[]]$Only = @('refsview', 'repos', 'details', 'staging', 'conflict', 'rebase', 'checkout', 'pull'),
   [switch]$Fresh,   # delete the extension folder of the isolated profile first
   [switch]$Keep     # leave the window open at the end
 )
@@ -34,9 +34,9 @@ function New-ScenarioRepo([string]$scenario) {
 # ---- one clip: start VS Code on the repo, open Bonsai, hide the Explorer, run the steps while filming
 
 # $steps gets the window ready: all clips start with Bonsai open. -SideBar keeps the Explorer (for the Activity Bar clips)
-function Record-Clip([string]$name, [scriptblock]$steps, [scriptblock]$prepare, [double]$trim = 1.0, [double]$speed = 1, [switch]$SideBar) {
+function Record-Clip([string]$name, [scriptblock]$steps, [scriptblock]$prepare, [double]$trim = 1.0, [double]$speed = 1, [switch]$SideBar, [string]$open = $repo) {
   try {
-    Start-RecCode $repo -Fresh:($Fresh -and $script:first)
+    Start-RecCode $open -Fresh:($Fresh -and $script:first)
     $script:first = $false
     Run-Command 'Bonsai: Open Bonsai'        # checks the focus before every key; stops the script when VS Code is not in front
     Start-Sleep -Seconds 4
@@ -55,10 +55,29 @@ $script:first = $true
 if ($Only -contains 'refsview') {
   New-DemoRepo -Clean
   Record-Clip 'refsview' -SideBar {
-    Click-Smooth 32 324 -after 1000 -ms 350            # the Bonsai icon in the Activity Bar: branches, tags and stashes move into the sidebar
-    Click-Smooth 154 284 -after 700 -ms 350            # unfold the folder feature
-    Click-Smooth 190 314 -after 1400 -ms 350           # feature/elevation: the graph jumps to it
-    Click-Smooth 190 344 -Double -after 1800 -ms 350   # double-click feature/sharing: checkout
+    Click-Smooth 32 327 -after 1000 -ms 350            # the Bonsai icon in the Activity Bar: branches, tags and stashes move into the sidebar
+    Click-Smooth 154 327 -after 700 -ms 350            # unfold the folder feature
+    Click-Smooth 190 358 -after 1400 -ms 350           # feature/elevation: the graph jumps to it
+    Click-Smooth 190 388 -Double -after 1800 -ms 350   # double-click feature/sharing: checkout
+  }
+}
+
+if ($Only -contains 'repos') {
+  New-DemoRepo -Clean
+  # a second repository, clean (so that closing it asks nothing), and a workspace with both folders
+  $docs = "$env:TEMP\bonsai-rec-extra\docs"
+  Remove-Item "$env:TEMP\bonsai-rec-extra" -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force "$env:TEMP\bonsai-rec-extra" | Out-Null
+  & "$root\scripts\new-bonsai-testrepo.ps1" -Scenario small -Path $docs | Out-Null
+  git -C $docs reset -q --hard; git -C $docs clean -fdq
+  $ws = "$env:TEMP\bonsai-rec-extra\rec.code-workspace"
+  (@{ folders = @(@{ path = $repo }, @{ path = $docs }) } | ConvertTo-Json -Depth 3) | Set-Content $ws -Encoding utf8
+  Record-Clip 'repos' -SideBar -open $ws {
+    Click-Smooth 32 327 -after 1000 -ms 350            # the Bonsai icon in the Activity Bar
+    Click-Smooth 222 97 -after 1200 -ms 350            # the repository name at the top of the view: the menu lists the open repositories
+    Click-Smooth 130 135 -after 1800 -ms 300           # docs (the list is alphabetical): Bonsai switches to it
+    Click-Smooth 222 97 -after 1200 -ms 350            # the menu again
+    Click-Smooth 278 135 -after 1800 -ms 300           # the cross next to docs closes it (the folder stays on disk and in the workspace)
   }
 }
 
@@ -139,14 +158,16 @@ if ($Only -contains 'checkout') {
 if ($Only -contains 'pull') {
   New-ScenarioRepo 'sync'   # main is ahead 1 and behind 2, a change in shared.txt is open
   Record-Clip 'pull' -prepare {
-    # The first fetch makes VS Code ask whether it should fetch periodically: open Pull once, answer No, close the window again
-    Click-Smooth 350 100 -after 4000 -ms 300
-    Click-Smooth 1172 712 -after 500 -ms 300
-    Click-Smooth 967 508 -after 1500 -ms 300
+    # The Pull window does not fetch, but the pull itself does, and the first fetch makes VS Code ask whether it should fetch
+    # periodically. Fetch origin once beforehand (not filmed) and answer No: the numbers in the window then stand for the last fetch.
+    Click-Smooth 290 100 -after 1500 -ms 300                # Fetch
+    Click-Smooth 442 445 -after 500 -ms 300                 # untick "Fetch all remotes" (the demo remotes besides origin are unreachable)
+    Click-Smooth 879 491 -after 3500 -ms 300                # Fetch
+    Click-Smooth 1172 713 -after 1500 -ms 300               # No
   } {
-    Click-Smooth 350 100 -after 1800 -ms 400                # Pull: the window shows what would happen (local change in the way)
-    Click-Smooth 718 302 -after 500 -ms 350                 # the branch ...
-    Click-Smooth 516 391 -after 1500 -ms 250                # ... origin/feature/behind: 4 new commits, nothing in the way
-    Click-Smooth 885 467 -after 3000 -ms 350                # Pull
+    Click-Smooth 350 100 -after 2200 -ms 400                # Pull: the window shows what would happen, from the last fetch (local change in the way)
+    Click-Smooth 718 323 -after 500 -ms 350                 # the branch ...
+    Click-Smooth 516 412 -after 1800 -ms 250                # ... origin/feature/behind (the fourth entry after the fetch): 4 new commits, nothing in the way
+    Click-Smooth 885 487 -after 3000 -ms 350                # Pull: it fetches, then merges
   }
 }
